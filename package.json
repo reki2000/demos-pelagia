@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  },
+  "name": "demos-pelagia",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

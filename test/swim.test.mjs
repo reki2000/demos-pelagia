@@ -1,0 +1,44 @@
+// Behaviour checks without a GPU: node --test test/
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {Vector3 as V} from 'three/webgpu'
+import {Ocean} from '../src/swim.js'
+const make=(crowd=1)=>new Ocean({crowd,floor:()=>-5.5,radius:()=>12,rocks:[[-4.35,-3.04,-7.4,1],[4.5,-3.4,-8.6,1.14]],current:(p,o)=>o.set(Math.sin(p.x),0,.3)})
+const run=(o,seconds,each,view)=>{for(let i=0;i<seconds*60;i++){o.step(1/60,view);each?.(i)}}
+
+test('fish stay finite, in the water and mostly apart for a minute',()=>{
+ const o=make();let bad=0,crossed=0,n=0
+ run(o,60,i=>{
+ for(const f of o.fish){
+ if(![f.p.x,f.p.y,f.p.z,f.yaw,f.speed,...f.lag,f.lagY,f.open,f.bendT].every(Number.isFinite))bad++
+ if(f.p.y<-5.6||f.p.y>7.5||Math.hypot(f.p.x,f.p.z)>27)bad++
+ }
+ if(i%60===0)for(const f of o.fish)for(const g of f.near){n++;if(f.p.distanceTo(g.p)<.18*(f.size+g.size))crossed++}
+ })
+ assert.equal(bad,0);assert.ok(crossed/n<.03,`${crossed}/${n} pairs overlap`)
+})
+test('a shoal agrees on a heading but is not in lockstep',()=>{
+ const o=make(),s=o.schools.find(s=>s.id===9);let sum=0,k=0
+ // Compare neighbours: a loose shoal may mill as a whole.
+ run(o,30,i=>{if(i>300&&i%30===0){const m=s.members.filter(f=>!f.burst);for(const f of m)for(const g of f.near)if(g.school===s){sum+=f.forward.dot(g.forward);k++}}})
+ const mean=sum/k;assert.ok(mean>.45&&mean<.995,'local alignment '+mean)
+})
+test('a fast start bends, bolts, coasts with folded fins and spreads',()=>{
+ const o=make();run(o,5)
+ const s=o.schools.find(s=>s.id===8),f=s.members.reduce((a,b)=>b.near.length>a.near.length?b:a)
+ for(const g of s.members){g.cool=0;g.burst=0;g.alarm=0}
+ const from=f.p.clone().add(new V(.3,0,0)),start=f.p.clone();o.alarms=0
+ o.startle(f,from);let bend=0,fast=0,shut=1,far=0,lag=0
+ run(o,1.2,()=>{bend=Math.max(bend,Math.abs(f.bendH));fast=Math.max(fast,f.speed);shut=Math.min(shut,f.open);far=Math.max(far,f.p.distanceTo(start));lag=Math.max(lag,Math.abs(f.lag[2]))})
+ assert.ok(bend>.6,'bend '+bend);assert.ok(fast>f.cruise*2.5,'speed '+fast);assert.ok(shut<.25,'fins '+shut)
+ assert.ok(far>f.size*1.2,'distance '+far);assert.ok(lag>.1,'filaments '+lag);assert.ok(o.alarms>5,'alarm reached '+o.alarms)
+})
+test('clownfish never leave their anemone',()=>{
+ const o=make(),s=o.schools[0];let far=0
+ run(o,60,()=>{for(const f of s.members)far=Math.max(far,f.p.distanceTo(s.home))})
+ assert.ok(far<2.4,'strayed '+far)
+})
+test('a full tank costs little per frame',()=>{
+ const o=make();run(o,1);const t=performance.now();run(o,5);const ms=(performance.now()-t)/300
+ assert.ok(ms<6,ms+' ms');console.log(o.fish.length,'fish',ms.toFixed(2),'ms/frame')
+})

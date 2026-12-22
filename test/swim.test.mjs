@@ -33,6 +33,14 @@ test('a fast start bends, bolts, coasts with folded fins and spreads',()=>{
  assert.ok(bend>.6,'bend '+bend);assert.ok(fast>f.cruise*2.5,'speed '+fast);assert.ok(shut<.25,'fins '+shut)
  assert.ok(far>f.size*1.2,'distance '+far);assert.ok(lag>.1,'filaments '+lag);assert.ok(o.alarms>5,'alarm reached '+o.alarms)
 })
+test('ordinary turns and climbs flex the body, tail after head',()=>{
+ const o=make();let turn=0,climb=0,lag=0,n=0;const roamers=o.fish.filter(f=>f.kind==='roam')
+ run(o,40,()=>{for(const f of roamers)if(!f.burst){
+ if(Math.abs(f.yawRate)>.8){turn+=Math.abs(f.bendH);lag+=Math.abs(f.bendH-f.bendT);n++}
+ climb=Math.max(climb,Math.abs(f.archH))
+ }})
+ assert.ok(n>100);assert.ok(turn/n>.4,'bend '+turn/n);assert.ok(lag/n>.03,'tail lag '+lag/n);assert.ok(climb>.2,'arch '+climb)
+})
 test('clownfish never leave their anemone',()=>{
  const o=make(),s=o.schools[0];let far=0
  run(o,60,()=>{for(const f of s.members)far=Math.max(far,f.p.distanceTo(s.home))})

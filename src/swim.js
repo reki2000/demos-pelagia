@@ -36,7 +36,7 @@ export class Ocean{
  this.schools.push(school)
  for(let i=0;i<count;i++){
  const size=length*span(.86,1.12),f={id,kind,school,size,p:new V(),v:new V(),q:new Quaternion(),forward:new V(),target:new V(),yaw:0,pitch:0,roll:0,yawRate:0,pitchRate:0,
- speed:speed*.4,cruise:speed*.75*span(.85,1.18),state:'cruise',timer:rnd()*4,phase:rnd()*TAU,cadence:rnd()*TAU,stroke:rnd()*TAU,effort:.4,turn:0,amp:.5,bendH:0,bendT:0,kick:0,
+ speed:speed*.4,cruise:speed*.75*span(.85,1.18),state:'cruise',timer:rnd()*4,phase:rnd()*TAU,cadence:rnd()*TAU,stroke:rnd()*TAU,effort:.4,turn:0,amp:.5,bendH:0,bendT:0,archH:0,archT:0,kick:0,
  open:.7,openV:0,lag:[0,0,0],lagV:[0,0,0],lagY:0,lagYV:0,gape:0,tone:span(.88,1.1),flash:kind==='shoal'?.62:.24,near:[],alarm:0,cool:span(0,3),hop:0,away:new V(),burst:0,side:1,drive:1,flank:1}
  const r=kind==='shoal'?.8:.75
  do f.p.set(span(-1,1),span(-1,1),span(-1,1));while(f.p.lengthSq()>1)
@@ -190,7 +190,8 @@ export class Ocean{
  // Steering
  if(want.lengthSq()<1e-5)want.copy(f.forward)
  let heading=Math.atan2(want.z,-want.x),climb=Math.asin(clamp(want.y/want.length(),-1,1))
- const steep=f.state==='peck'?.95:.5;climb=clamp(climb,-steep,steep)
+ // A steep climb is swum as a slant plus extra tail work, not as a tilted plank.
+ const steep=f.state==='peck'?.95:.4;climb=clamp(climb,-steep,steep)
  let drive=0,bend=null,stiffness=6
  if(f.burst){
  f.clock+=dt;const k=f.clock,P=f.power;heading=f.goal;climb=clamp(f.away.y*.6,-.45,.45);open=0
@@ -205,7 +206,7 @@ export class Ocean{
  f.yawRate+=(goalRate-f.yawRate)*(1-Math.exp(-dt*(f.burst?26:5.5)))
  const before=f.yaw;f.yaw=wrap(f.yaw+f.yawRate*dt)
  const pr=clamp((climb-f.pitch)*2.6,-1.6,1.6);f.pitchRate+=(pr-f.pitchRate)*(1-Math.exp(-dt*6));f.pitch+=f.pitchRate*dt
- f.roll+=(clamp(-f.yawRate*.085,-.3,.3)+.035*Math.sin(t*2.1+f.phase)-f.roll)*(1-Math.exp(-dt*5))
+ f.roll+=(clamp(-f.yawRate*.13,-.38,.38)+.035*Math.sin(t*2.1+f.phase)-f.roll)*(1-Math.exp(-dt*5))
  // Beat-and-coast: most fish swim in short pulses, not at a constant pace.
  const pulse=f.burst||f.kind==='host'?1:clamp(.62+.62*Math.sin(t*(1.5+.35*Math.sin(f.phase))+f.phase)+.3*Math.sin(t*.67+f.phase*3),0,1)
  f.drive+=(pulse-f.drive)*(1-Math.exp(-dt*8))
@@ -219,12 +220,15 @@ export class Ocean{
  if(lift)p.y+=lift*(1-Math.exp(-dt*2.5))
  p.y+=.02*Math.cos(t*1.41+f.phase)*dt
  // Bodies: the head enters the turn first and the tail follows.
- const curve=bend??clamp(f.yawRate*.17,-.42,.42)
- f.bendH+=(curve-f.bendH)*(1-Math.exp(-dt*stiffness));f.bendT+=((bend===null?f.bendH:curve)-f.bendT)*(1-Math.exp(-dt*(f.burst?stiffness*.8:3.6)))
+ // Intent counts as well as rate, so the nose leads before the body has turned.
+ const curve=bend??clamp(goalRate*.3+f.yawRate*.42,-.92,.92)
+ f.bendH+=(curve-f.bendH)*(1-Math.exp(-dt*stiffness));f.bendT+=((bend===null?f.bendH:curve)-f.bendT)*(1-Math.exp(-dt*(f.burst?stiffness*.8:3.2)))
+ const arch=clamp(pr*.3+f.pitchRate*.55,-.6,.6)+.05*Math.sin(t*1.3+f.phase*2)
+ f.archH+=(arch-f.archH)*(1-Math.exp(-dt*6));f.archT+=(f.archH-f.archT)*(1-Math.exp(-dt*3))
  const pace=Math.max(0,f.speed)/size,coast=f.burst&&f.clock>.42
- const swing=coast?.08:drive?1.5:clamp(.16+(pace*.5+Math.max(0,accel)*.55)*(.25+f.drive),.1,1.25)
+ const swing=coast?.08:drive?1.5:clamp(.3+(pace*.72+Math.max(0,accel)*.6)*(.35+f.drive)+Math.abs(f.pitch)*.7+Math.abs(f.yawRate)*.22,.2,1.35)
  f.amp+=(swing-f.amp)*(1-Math.exp(-dt*(drive?24:5)))
- f.cadence+=dt*TAU*clamp(.55+pace*1.05+drive*7,.5,9);f.cadence>1e4&&(f.cadence-=TAU*1500)
+ f.cadence+=dt*TAU*clamp(.6+pace*1.1+Math.max(0,f.pitch)*.8+drive*7,.5,9);f.cadence>1e4&&(f.cadence-=TAU*1500)
  const load=clamp(f.yawRate/1.6,-1,1)
  f.turn+=(load-f.turn)*(1-Math.exp(-dt*7));f.effort+=((f.state==='loiter'||f.state==='rest'?.75:.35)+Math.abs(load)*.4+(accel<-.3?.35:0)-f.effort)*(1-Math.exp(-dt*5))
  f.stroke+=dt*TAU*(f.burst?.3:.75+.35*f.effort+.35*Math.min(1.5,pace))*(size<.5?1.5:1)

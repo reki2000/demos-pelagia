@@ -68,18 +68,22 @@ function render(now){
  clock.value=t
  // A resumed or teleported camera is not a charging predator.
  const jump=camera.position.distanceTo(lastEye),pace=dt&&jump<1?jump/dt:0;lastEye.copy(camera.position)
- if(!paused)ocean.step(dt,{eye:camera.position,eyeSpeed:selected?0:pace,look:camera.getWorldDirection(looking),selected})
+ if(!paused)ocean.step(dt*.73,{eye:camera.position,eyeSpeed:selected?0:pace,look:camera.getWorldDirection(looking),selected})
  move(dt)
- // Hand-held drift; kept out of the controls so it never accumulates.
- const s=now*.001,sway=paused?0:1,rx=sway*(Math.sin(s*.61)*.0021+Math.sin(s*1.37)*.0008),ry=sway*(Math.sin(s*.47+1)*.0026+Math.sin(s*1.13)*.0009)
- const rest=camera.quaternion.clone();camera.rotateX(rx);camera.rotateY(ry)
+ // A diver never hangs quite still: drift with the surge and roll a little.
+ // Applied for drawing only, so it never accumulates in the controls.
+ const s=now*.001;swayAmount+=((paused||calm.matches?0:selected?.45:1)-swayAmount)*(1-Math.exp(-dt*2))
+ const k=swayAmount,rest=camera.quaternion.clone(),still=camera.position.clone()
+ camera.rotateX(k*(Math.sin(s*.62)*.0105+Math.sin(s*1.31+2)*.0035));camera.rotateY(k*(Math.sin(s*.43+1)*.014+Math.sin(s*1.07)*.004));camera.rotateZ(k*Math.sin(s*.51+.6)*.0085)
+ camera.position.x+=k*Math.sin(s*.47)*.07;camera.position.y+=k*(Math.sin(s*.71+1)*.055+Math.sin(s*1.6)*.012);camera.position.z+=k*Math.cos(s*.39)*.05
  camera.updateMatrixWorld();autofocus(dt);moveDome(camera)
  frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem)
  for(const k of species)k.fill(k.fish,camera,frustum.planes,covered)
  drawWater()
- camera.quaternion.copy(rest)
+ camera.quaternion.copy(rest);camera.position.copy(still)
 }
-let last=0
+let last=0,swayAmount=0
+const calm=matchMedia('(prefers-reduced-motion: reduce)')
 function track(f){
  if(f){
  const view=camera.position.clone().sub(f.p)
@@ -192,7 +196,8 @@ canvas.onpointermove=e=>{
  if(!drag.moved&&Math.hypot(dx,dy)<4)return
  drag.moved=true
  if(selected){orbit=drag.orbit-dx*3/H;lift=clamp(drag.lift+dy*2/H,-.78,.85);return}
- yaw=drag.yaw-dx*2.7/H;pitch=clamp(drag.pitch-dy*2.2/H,-1.25,1.25)
+ // Grab the scene: it follows the pointer, as it does when orbiting a fish.
+ yaw=drag.yaw+dx*2.7/H;pitch=clamp(drag.pitch+dy*2.2/H,-1.25,1.25)
  canvas.style.cursor='grabbing';return}
  let f=hit(e);canvas.style.cursor=f?'pointer':'grab'
  if(f&&!selected&&panel.hidden){tip.hidden=false;tip.textContent=names[f.id];tip.style.left=Math.min(W-tip.offsetWidth-8,e.clientX+16)+'px';tip.style.top=e.clientY-38+'px'}

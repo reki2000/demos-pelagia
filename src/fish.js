@@ -260,45 +260,57 @@ function instanced(geo,inst){
 }
 const at=k=>attribute(k,'vec4')
 const spin=(q,v)=>v.add(q.xyz.cross(q.xyz.cross(v).add(v.mul(q.w))).mul(2))
-function trunk(u,mode){
- const g=at('iGait'),b=at('iBody'),rear=u.smoothstep(.5,.95)
+// Sideways offset wanted at a point along the spine, tail membrane included.
+function sway(u,mode,lobe){
+ const g=at('iGait'),b=at('iBody'),lag=at('iFin'),rear=u.smoothstep(.5,.95)
  const reach=mix(u.mul(u).mul(.155).add(.018).mul(mode.gait.x),rear.mul(.135).mul(mode.gait.y),rear).mul(b.x)
- const phase=g.x.sub(u.mul(6.6)),k=u.sub(.4),bend=mix(b.y,b.z,u.smoothstep(.22,.78)).mul(mode.soft.x),f=at('iFlex')
- const arch=mix(f.x,f.y,u.smoothstep(.22,.78)).mul(mode.soft.x)
- return {y:arch.mul(k).mul(k),z:sin(phase).mul(reach).add(bend.mul(k).mul(k)),x:bend.mul(bend).mul(k).mul(k).mul(k).mul(-.6),slope:cos(phase).mul(-6.6).mul(reach).add(bend.mul(k).mul(2))}
+ const phase=g.x.sub(u.mul(6.6)),k=u.sub(.4),bend=mix(b.y,b.z,u.smoothstep(.22,.78)).mul(mode.soft.x)
+ // The tail is a limp sheet: a wave runs out to its edge, its lobes trail its
+ // middle, and it streams behind whatever the peduncle just did.
+ const tail=u.smoothstep(mode.joint.sub(.038),mode.joint.add(.055)),tip=u.sub(mode.joint).div(mode.joint.sub(.97).negate()).clamp(0,1.15)
+ const billow=sin(phase.sub(tip.mul(1.9)).sub(lobe.mul(3.2))).mul(b.x.mul(.085).add(.03)).mul(tip).add(lag.y.mul(tip).mul(tip.mul(.6).add(.4)).mul(.24))
+  .add(sin(clock.mul(4.1).add(lobe.mul(8)).sub(tip.mul(4.2)).add(at('iMisc').x)).mul(tip).mul(.017)).mul(mode.soft.y).mul(tail)
+ return sin(phase).mul(reach).add(bend.mul(k).mul(k)).add(billow)
+}
+// Walk the spine in short links of fixed length. Offsetting points sideways on
+// their own would stretch the body and swell every fin at each stroke.
+function trunk(u,mode,lobe=float(0),links=6){
+ const k=u.sub(.4),reach=abs(k).lessThan(.004).select(float(.004),k),step=reach.div(links)
+ let last=sway(float(.4),mode,lobe),z=last,x=float(0),slope=float(0)
+ for(let i=1;i<=links;i++){
+ const next=sway(step.mul(i).add(.4),mode,lobe);slope=next.sub(last).div(step).toVar()
+ const c=slope.mul(slope).add(1).inverseSqrt().toVar()
+ x=x.add(step.mul(c.sub(1)));z=z.add(step.mul(slope).mul(c));last=next.toVar()
+ }
+ const f=at('iFlex'),arch=mix(f.x,f.y,u.smoothstep(.22,.78)).mul(mode.soft.x)
+ return {x,y:arch.mul(k).mul(k),z,slope}
 }
 function bodyMaterial(model,id){
- const mode={gait:uniform(new T.Vector4(...(gaits[id]||gaits.default))),soft:uniform(new T.Vector2(...(softness[id]||softness.default)))}
- const joint=anatomy[id][4]*.01,tip=uv().x.sub(joint).div(.97-joint).clamp(0,1.15)
+ const mode={gait:uniform(new T.Vector4(...(gaits[id]||gaits.default))),soft:uniform(new T.Vector2(...(softness[id]||softness.default))),joint:uniform(anatomy[id][4]*.01)}
  const w=attribute('weightsFin','vec4'),upper=w.x,lower=w.y,tail=w.z,trail=w.w,p=positionGeometry,u=uv().x,v=uv().y
  const iPos=at('iPos'),q=at('iQuat'),lag=at('iFin'),g=at('iGait'),b=at('iBody'),misc=at('iMisc'),beat=g.x,stroke=g.y,turn=g.w,open=b.w
- const body=trunk(u,mode),pelvic=lower.mul(u.smoothstep(.39,.53).oneMinus()),anal=lower.sub(pelvic),median=upper.add(anal)
+ const body=trunk(u,mode,abs(v.sub(.5))),pelvic=lower.mul(u.smoothstep(.39,.53).oneMinus()),anal=lower.sub(pelvic),median=upper.add(anal)
  // Ripples run backward along the fins; membranes trail the body by the lag
  // springs, and filaments read ever later links of the same chain.
  const ripple=sin(beat.mul(1.1).add(clock.mul(2.2)).sub(u.mul(15)).add(v.mul(2.4)))
- // The tail is a limp sheet: a wave runs out to its edge, its lobes trail its
- // middle, and it streams behind whatever the peduncle just did.
- const lobe=abs(v.sub(.5)),limp=mode.soft.y
- const tailPhase=beat.sub(u.mul(6.6)).sub(tip.mul(1.9)).sub(lobe.mul(3.2))
- const billow=sin(tailPhase).mul(b.x.mul(.085).add(.03)).mul(tip).add(lag.y.mul(tip).mul(tip.mul(.6).add(.4)).mul(.24))
-  .add(sin(clock.mul(4.1).add(v.mul(8)).sub(tip.mul(4.2)).add(misc.x)).mul(tip).mul(.017)).mul(limp).mul(tail)
  const loose=mix(mix(lag.x,lag.y,trail.smoothstep(0,.5)),lag.z,trail.smoothstep(.5,1))
- const flex=ripple.mul(.017).mul(mode.gait.z).mul(median)
-  .add(sin(stroke.sub(v.mul(5))).mul(pelvic).mul(.02))
-  .add(lag.x.mul(median.mul(.12).add(pelvic.mul(.14))))
-  .add(billow)
-  .add(loose.mul(trail).mul(.34)).add(sin(beat.mul(.8).sub(trail.mul(5))).mul(trail).mul(.018))
+ // Upright fins hinge at the back and belly: they lean, and so get shorter in
+ // profile, instead of being pulled out sideways.
+ const push=ripple.mul(.017).mul(mode.gait.z).mul(median).add(sin(stroke.sub(v.mul(5))).mul(pelvic).mul(.02)).add(lag.x.mul(median.mul(.12).add(pelvic.mul(.14))))
+ const tall=upper.add(lower).mul(.11).add(.0001),raw=push.div(tall),tilt=raw.div(abs(raw).mul(.7).add(1))
+ const streamer=loose.mul(trail).mul(.34).add(sin(beat.mul(.8).sub(trail.mul(5))).mul(trail).mul(.018))
+ const flex=tall.mul(sin(tilt)).add(streamer),sink=tall.mul(cos(tilt).oneMinus()).mul(lower.sub(upper))
  const shut=open.oneMinus()
  const drop=upper.mul(-.052).add(lower.mul(.05)).mul(shut).mul(trail.mul(.7).oneMinus()).add(lag.w.mul(tail.mul(.05).add(trail.mul(.14)).add(pelvic.mul(.05)))).add(p.y.mul(tail).mul(shut.mul(-.3).add(.04)))
- const back=median.mul(.03).add(pelvic.mul(.045)).mul(shut)
+ const back=median.mul(.03).add(pelvic.mul(.045)).mul(shut).sub(streamer.mul(streamer).mul(1.3))
  const face=faceRig(id,model.ratio,misc.x,g.z,turn,misc.w)
  // Turn each cross-section with the spine; shifting it alone would shear the head.
  const lean=body.slope.div(body.slope.mul(body.slope).add(1).sqrt())
  const girth=vec3(p.z.mul(lean).negate(),0,p.z.mul(lean.mul(lean).oneMinus().sqrt().sub(1)))
- const local=p.add(face.delta).add(girth).add(vec3(body.x.add(back),drop.add(body.y),body.z.add(flex)))
+ const local=p.add(face.delta).add(girth).add(vec3(body.x.add(back),drop.add(body.y).add(sink),body.z.add(flex)))
  const position=spin(q,local.mul(iPos.w)).add(iPos.xyz)
  const m=new T.MeshBasicNodeMaterial({transparent:true,alphaTest:.03});m.positionNode=position
- const n=varying(spin(q,vec3(normalGeometry.x.sub(body.slope.add(cos(tailPhase).mul(-1.1).mul(b.x.mul(.6).add(.3)).mul(tail).mul(tip).mul(limp)).mul(normalGeometry.z)),normalGeometry.y,normalGeometry.z))).normalize()
+ const n=varying(spin(q,vec3(normalGeometry.x.sub(body.slope.mul(normalGeometry.z)),normalGeometry.y,normalGeometry.z))).normalize()
  const tex=texture(model.tex);let col=tex.rgb
  // Continue the saddle marking beneath the independent clownfish fin.
  if(id===0){
@@ -357,11 +369,11 @@ function finMaterial(model,id,mode){
  const spread=power.mul(.95).add(b.w.mul(.24)).add(load.mul(.3)).add(r.mul(.14)).max(.03)
  const dx=p.x.sub(root.sub(.5)),rib=cos(ray.mul(12*Math.PI))
  const pitch=cos(phi).mul(.35).sub(.06).add(load.mul(.18)).mul(b.w)
- const blade=p.y.sub(pivot).mul(b.w.mul(.5).add(.5)).mul(power.mul(.34).add(.73))
- const bow=r.mul(r.oneMinus()).mul(.06).add(rib.mul(.0013).mul(r))
- const lateral=dx.mul(sin(spread)).add(bow).add(ray.mul(r).mul(.03).mul(cos(phi)))
+ const blade=p.y.sub(pivot).mul(b.w.mul(.5).add(.5)).mul(.94)
+ const bow=r.mul(r.oneMinus()).mul(.022).add(rib.mul(.0013).mul(r))
+ const lateral=dx.mul(sin(spread)).add(bow).add(ray.mul(r).mul(.022).mul(cos(phi)))
  const drag=r.mul(r).mul(.02).mul(sin(phi.sub(.9)))
- const t=trunk(root,mode)
+ const t=trunk(root,mode,float(0),2)
  const local=vec3(dx.mul(cos(spread)).add(root.sub(.5)).add(drag),pivot.add(blade).add(dx.mul(pitch)).add(r.mul(r).mul(lag.w).mul(.03)),p.z.add(side.mul(lateral)).add(t.z).add(lag.x.mul(r).mul(r).mul(.05)))
  m.positionNode=spin(q,local.mul(iPos.w)).add(iPos.xyz)
  const vein=pow(rib.mul(.5).add(.5),4),border=r.smoothstep(id===0?.775:.91,id===0?.855:.99),base=uniform(new T.Color(tone))

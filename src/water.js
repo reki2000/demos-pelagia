@@ -45,8 +45,8 @@ export const noise=p=>texture(map,p)
 const alongSun=p=>p.xz.sub(vec2(sunDir.x/sunDir.y,sunDir.z/sunDir.y).mul(p.y))
 export function caustic(p){
  const q=alongSun(p).mul(.17),s=clock
- const a=texture(map,q.add(vec2(s.mul(.013),s.mul(.009)))).r
- const b=texture(map,vec2(q.x.mul(.83).sub(q.y.mul(.62)),q.x.mul(.62).add(q.y.mul(.83))).sub(vec2(s.mul(.008),s.mul(.014)))).r
+ const a=texture(map,q.add(vec2(s.mul(.026),s.mul(.018)))).r
+ const b=texture(map,vec2(q.x.mul(.83).sub(q.y.mul(.62)),q.x.mul(.62).add(q.y.mul(.83))).sub(vec2(s.mul(.017),s.mul(.028)))).r
  return a.min(b).mul(p.y.add(9).div(17).clamp(.25,1).mul(4.6))
 }
 export function beam(p){
@@ -136,10 +136,13 @@ export function dome(scene){
  const dir=positionWorld.sub(cameraPosition).normalize(),tint=waterTint(dir)
  const d=float(SURFACE).sub(cameraPosition.y).div(dir.y.max(.03)),hit=cameraPosition.xz.add(dir.xz.mul(d)),s=clock
  const lod=d.mul(.05).clamp(0,5)
- const w1=texture(map,hit.mul(.034).add(vec2(s.mul(.006),s.mul(.004)))).level(lod.mul(.5)).gb.sub(.5)
- const w2=texture(map,hit.mul(.11).sub(vec2(s.mul(.012),s.mul(-.009)))).level(lod).bg.sub(.5)
-  const w3=texture(map,hit.mul(.31).add(vec2(s.mul(.02),s.mul(.013)))).level(lod.mul(1.3)).gb.sub(.5)
- const slope=w1.mul(.8).add(w2.mul(1.05)).add(w3.mul(.75))
+ // Each octave is two sheets drifting against each other, so crests form and
+ // dissolve instead of sliding past as one rigid picture.
+ const swell=(f,vx,vz,bias)=>{
+ const q=hit.mul(f),v=vec2(s.mul(vx*f),s.mul(vz*f)),turned=vec2(q.y.mul(.94).add(q.x.mul(.34)),q.x.mul(.94).sub(q.y.mul(.34)))
+ return texture(map,q.add(v)).level(bias).gb.add(texture(map,turned.sub(v.mul(.83)).add(.37)).level(bias).bg).sub(1).mul(.7)
+ }
+ const slope=swell(.034,.95,.6,lod.mul(.5)).mul(.8).add(swell(.11,-.75,.62,lod).mul(1.05)).add(swell(.31,.5,.42,lod.mul(1.3)).mul(.75))
  const n=vec3(slope.x,-1,slope.y).normalize(),c=dir.dot(n).negate()
  const s2=c.mul(c).oneMinus().mul(1.769)
  const open=s2.smoothstep(.62,1.07).oneMinus()

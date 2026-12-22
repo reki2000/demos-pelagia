@@ -36,7 +36,7 @@ export class Ocean{
  this.schools.push(school)
  for(let i=0;i<count;i++){
  const size=length*span(.86,1.12),f={id,kind,school,size,p:new V(),v:new V(),q:new Quaternion(),forward:new V(),target:new V(),yaw:0,pitch:0,roll:0,yawRate:0,pitchRate:0,
- speed:speed*.5,cruise:speed*span(.85,1.18),state:'cruise',timer:rnd()*4,phase:rnd()*TAU,cadence:rnd()*TAU,stroke:rnd()*TAU,effort:.4,turn:0,amp:.5,bendH:0,bendT:0,kick:0,
+ speed:speed*.4,cruise:speed*.75*span(.85,1.18),state:'cruise',timer:rnd()*4,phase:rnd()*TAU,cadence:rnd()*TAU,stroke:rnd()*TAU,effort:.4,turn:0,amp:.5,bendH:0,bendT:0,kick:0,
  open:.7,openV:0,lag:[0,0,0],lagV:[0,0,0],lagY:0,lagYV:0,gape:0,tone:span(.88,1.1),flash:kind==='shoal'?.62:.24,near:[],alarm:0,cool:span(0,3),hop:0,away:new V(),burst:0,side:1,drive:1,flank:1}
  const r=kind==='shoal'?.8:.75
  do f.p.set(span(-1,1),span(-1,1),span(-1,1));while(f.p.lengthSq()>1)

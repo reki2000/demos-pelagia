@@ -2,39 +2,46 @@ import * as T from 'three/webgpu'
 import {Q,choices,choice,tier,choose,params,governor} from './quality.js'
 import {clock,focal,FOV,NEAR,FAR,focus as lensFocus,dome,particles,waterPass,surgeAt} from './water.js'
 import {reef,sand,benthos,gardens,sandHeight,openRadius} from './scenery.js'
-import {Species,names} from './fish.js'
+import {Species,names as fishNames} from './fish.js'
+import {Critter} from './critters.js'
+import {Floor,FIRST,critterNames} from './crawl.js'
 import {Ocean,counts} from './swim.js'
+const names=[...fishNames,...critterNames]
 const $=s=>document.querySelector(s),canvas=$('canvas'),panel=$('aside'),focus=$('#focus'),tip=$('#tip'),msg=$('#msg')
 const paths={controls:"M12 2L15 9L22 12L15 15L12 22L9 15L2 12L9 9Z",book:'M12 6Q7 3 2 5V20Q7 18 12 21Q17 18 22 20V5Q17 3 12 6V21',play:'M8 5V19M16 5V19',resume:'M6 4L20 12L6 20Z',close:'M6 6L18 18M6 18L18 6',sound:'M11 4L5 9H2V15H5L11 20ZM16 10L21 15M21 10L16 15',quality:'M3 7H12M18 7H21M3 17H6M12 17H21M15 4V10M9 14V20',on:'M11 4L5 9H2V15H5L11 20ZM15 8Q19 12 15 16M18 5Q25 12 18 19',full:'M4 9V4H9M15 4H20V9M4 15V20H9M15 20H20V15',home:'M12 2V6M12 18V22M2 12H6M18 12H22M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12M13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12'}
 const icon=k=>'<svg viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
 for(let b of document.querySelectorAll('button[id]:not(#focus)')){b.innerHTML=icon(b.id)+b.innerHTML;b.setAttribute('aria-label',b.title||b.textContent)}
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(FOV,1,NEAR,FAR),V=T.Vector3
-let renderer,W,H,selected=null,paused=false,t=0,drag,ocean,rocks=[],species=[],drawWater,moveDome
+let renderer,W,H,selected=null,paused=false,t=0,drag,ocean,bottom,everyone=[],rocks=[],species=[],drawWater,moveDome
 function resize(){
  W=innerWidth;H=innerHeight;camera.aspect=W/H
- renderer.setPixelRatio(Math.min(devicePixelRatio,Q.dpr,Math.sqrt(Q.pixels/W/H))*governor.scale);renderer.setSize(W,H)
+ renderer.setPixelRatio(Math.min(devicePixelRatio,Q.dpr,Math.sqrt(Q.pixels/W/H))*governor.scale);renderer.setSize(W,H);stale=true
 }
+let stale=true
+const shown={p:new T.Vector3(),q:new T.Quaternion(),f:0}
 let chaseAngle=0,orbit=0,lift=.14,dolly=1,catchup=0
 function follow(dt){
  const {p,size,forward:d}=selected
  const heading=Math.atan2(-d.x,-d.z)
+ const small=selected.critter,look=p.clone().addScaledVector(d,.1*size)
+ if(small)look.copy(p).y+=selected.middle*size
  let wanted=heading+selected.flank*(1.01+.25*Math.sin(t*.46+selected.phase))
+ if(small&&selected.open!==undefined&&selected.kind!=='walk'&&selected.kind!=='side')wanted=selected.open+.3*Math.sin(t*.2+selected.phase)
  // Beside a rock, film from the open side instead of through the stone.
- for(const [x,y,z,s] of rocks)if(p.y<y+.35&&Math.hypot(p.x-x,p.z-z)<2.9*s){
+ if(!small)for(const [x,y,z,s] of rocks)if(p.y<y+.35&&Math.hypot(p.x-x,p.z-z)<2.9*s){
  const open=Math.atan2(p.x-x,p.z-z);wanted=open+clamp(Math.atan2(Math.sin(wanted-open),Math.cos(wanted-open)),-.6,.6)
  }
  const delta=Math.atan2(Math.sin(wanted-chaseAngle),Math.cos(wanted-chaseAngle))
  chaseAngle+=clamp(delta*(1-Math.exp(-dt*3.1)),-.95*dt,.95*dt)
  const angle=chaseAngle+orbit
- let dist=clamp(size*focal/Math.min(.39*camera.aspect,.72),1.3,5.5)*dolly
+ let dist=clamp(size*focal/Math.min(.39*camera.aspect,.72),small?.55:1.3,5.5)*(small?1.08:1)*dolly
  const offset=new V(Math.sin(angle)*Math.cos(lift),Math.sin(lift),Math.cos(angle)*Math.cos(lift))
- target.copy(p).addScaledVector(offset,dist)
- target.y=clamp(target.y,sandHeight(target.x,target.z)+.32,5)
- for(const [x,y,z,s] of rocks){const dx=target.x-x,dz=target.z-z,distance=Math.hypot(dx,dz)||.01,edge=2.05*s;if(distance<edge&&target.y<y+1.5*s){if(p.y<y+.35){target.x=x+dx/distance*edge;target.z=z+dz/distance*edge}else target.y=y+1.5*s-(distance>1.2*s?(distance-1.2*s)*1.4:0)}}
+ target.copy(small?look:p).addScaledVector(offset,dist)
+ target.y=clamp(target.y,sandHeight(target.x,target.z)+(small?.16:.32),5)
+ if(!small)for(const [x,y,z,s] of rocks){const dx=target.x-x,dz=target.z-z,distance=Math.hypot(dx,dz)||.01,edge=2.05*s;if(distance<edge&&target.y<y+1.5*s){if(p.y<y+.35){target.x=x+dx/distance*edge;target.z=z+dz/distance*edge}else target.y=y+1.5*s-(distance>1.2*s?(distance-1.2*s)*1.4:0)}}
  target.x=clamp(target.x,-12.6,12.6);target.z=clamp(target.z,-9.5,12.6)
  catchup+=dt
  camera.position.lerp(target,1-Math.exp(-dt*(catchup<.5?5:10)))
- const look=p.clone().addScaledVector(d,.1*size)
  const q=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(camera.position,look,up))
  camera.quaternion.slerp(q,1-Math.exp(-dt*14))
 }
@@ -69,6 +76,7 @@ function render(now){
  // A resumed or teleported camera is not a charging predator.
  const jump=camera.position.distanceTo(lastEye),pace=dt&&jump<1?jump/dt:0;lastEye.copy(camera.position)
  if(!paused)ocean.step(dt*.73,{eye:camera.position,eyeSpeed:selected?0:pace,look:camera.getWorldDirection(looking),selected})
+ if(!paused)bottom.step(dt*.73,{eye:camera.position,selected})
  move(dt)
  // A diver never hangs quite still: drift with the surge and roll a little.
  // Applied for drawing only, so it never accumulates in the controls.
@@ -77,9 +85,14 @@ function render(now){
  camera.rotateX(k*(Math.sin(s*.62)*.0105+Math.sin(s*1.31+2)*.0035));camera.rotateY(k*(Math.sin(s*.43+1)*.014+Math.sin(s*1.07)*.004));camera.rotateZ(k*Math.sin(s*.51+.6)*.0085)
  camera.position.x+=k*Math.sin(s*.47)*.07;camera.position.y+=k*(Math.sin(s*.71+1)*.055+Math.sin(s*1.6)*.012);camera.position.z+=k*Math.cos(s*.39)*.05
  camera.updateMatrixWorld();autofocus(dt);moveDome(camera)
+ // Paused with a resting camera: the picture on screen is already right.
+ const same=paused&&!stale&&shown.p.distanceTo(camera.position)<1e-4&&1-Math.abs(shown.q.dot(camera.quaternion))<1e-9&&Math.abs(shown.f-lensFocus.value)<2e-3
+ if(!same){
+ stale=!paused;shown.p.copy(camera.position);shown.q.copy(camera.quaternion);shown.f=lensFocus.value
  frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem)
  for(const k of species)k.fill(k.fish,camera,frustum.planes,covered)
  drawWater()
+ }
  camera.quaternion.copy(rest);camera.position.copy(still)
 }
 let last=0,swayAmount=0
@@ -90,9 +103,9 @@ function track(f){
  const heading=Math.atan2(-f.forward.x,-f.forward.z)
  chaseAngle=Math.atan2(view.x,view.z)
  f.flank=Math.sin(chaseAngle-heading)<0?-1:1
- orbit=0;lift=.14;dolly=1;catchup=0
+ orbit=0;lift=f.critter&&f.home&&!['cruise','school','drift','hang'].includes(f.kind)?.42:.14;dolly=1;catchup=0
  }
- selected=f;panel.hidden=true;focus.style.display=f?'flex':'none';tip.hidden=true
+ selected=f;stale=true;panel.hidden=true;focus.style.display=f?'flex':'none';tip.hidden=true
  if(f)focus.innerHTML=names[f.id]+icon('close')
  wheel=0
 }
@@ -128,11 +141,13 @@ function hit(e){
  ray.setFromCamera(new T.Vector2(e.clientX/W*2-1,1-e.clientY/H*2),camera)
  let best=Infinity,found
  if(!ocean)return
- for(const f of ocean.fish){
+ for(const f of everyone){
  if(covered(f))continue
  turnBack.copy(f.q).invert();const slack=1+f.range*.012/f.size
- shape.set(.47,.4*species[f.id].model.ratio,.14).multiplyScalar(f.size*slack)
- o.copy(ray.ray.origin).sub(f.p).applyQuaternion(turnBack).divide(shape);d.copy(ray.ray.direction).applyQuaternion(turnBack).divide(shape)
+ const own=species[f.id]
+ o.copy(ray.ray.origin).sub(f.p).applyQuaternion(turnBack)
+ if(f.critter){shape.copy(own.half).addScalar(.03);o.addScaledVector(own.centre,-f.size)}else shape.set(.47,.4*own.model.ratio,.14)
+ shape.multiplyScalar(f.size*slack);o.divide(shape);d.copy(ray.ray.direction).applyQuaternion(turnBack).divide(shape)
  const a=d.dot(d),b=o.dot(d),q=b*b-a*(o.dot(o)-1);if(q<0)continue
  const k=(-b-Math.sqrt(q))/a;if(k>0&&k<best){best=k;found=f}
  }
@@ -157,7 +172,9 @@ function move(dt){
  let step=wheel*(1-Math.exp(-dt*11));wheel-=step;if(Math.abs(wheel)<.001)wheel=0
  const speed=dt*(down('ShiftLeft')||down('ShiftRight')?5:2.35)
  eye.add(new V(x,0,z).clampLength(0,1).multiplyScalar(speed).addScaledVector(new V(0,0,1),step).applyQuaternion(turn))
- eye.y+=y*speed;eye.clamp(new V(-9,-3.1,-10),new V(9,4,10))
+ eye.y+=y*speed;eye.clamp(new V(-9,-4.9,-10),new V(9,4,10))
+ // Low down, slide around the rocks instead of through them.
+ for(const [x,y,z,s] of rocks){const dx=eye.x-x,dz=eye.z-z,d=Math.hypot(dx,dz)||.01,edge=2*s;if(eye.y<y+.5&&d<edge){eye.x=x+dx/d*edge;eye.z=z+dz/d*edge}}
  target.copy(eye)
  if(selected){follow(dt)}
  else{
@@ -174,6 +191,11 @@ for(const [label,index] of [['イソギンチャク',0],['海藻の茂み',1]]){
  eye.set(x+(index?1.35:-.28),y+1.24,z+(index?2.95:2.25))
  pitch=-.34;yaw=index?.28:-.06;pad.hidden=true;controls.setAttribute('aria-expanded','false')
  }
+ $('#sites').append(b)
+}
+{
+ const b=document.createElement('button');b.textContent='海底の生きもの'
+ b.onclick=()=>{reset();eye.set(.2,-4.35,-1.6);pitch=-.13;yaw=.3;pad.hidden=true;controls.setAttribute('aria-expanded','false')}
  $('#sites').append(b)
 }
 const pad=$('#pad'),controls=$('#controls')
@@ -225,18 +247,20 @@ async function start(){
  await renderer.init();renderer.onDeviceLost=info=>{console.warn(info);if(renderer.backend.isWebGPUBackend)fallback(indirect?"gl":"buffer")};console.log(renderer.backend.constructor.name,renderer.backend.isWebGPUBackend)
  resize();window.onresize=resize
  moveDome=dome(scene);const bommies=reef(scene,body,cuts);rocks=[...gardens,...bommies]
- sand(scene,rocks);benthos(scene,bommies);particles(scene)
+ sand(scene,rocks);const ground=benthos(scene,bommies);particles(scene)
  const n=counts(Q.crowd)
+ bottom=new Floor({...ground,sand:sandHeight,rocks,crowd:Q.crowd,radius:openRadius})
  for(let id=0;id<names.length;id++){
- species.push(new Species(scene,atlas,extra,id,n[id]))
+ species.push(id<FIRST?new Species(scene,atlas,extra,id,n[id]):new Critter(scene,id-FIRST,bottom.list.filter(f=>f.id===id)))
  const b=document.createElement('button');b.innerHTML='<img alt="" src="'+species[id].thumb+'">'+names[id];$('#grid').append(b)
  b.onclick=()=>track(species[id].fish.reduce((a,b)=>b.p.distanceTo(camera.position)<a.p.distanceTo(camera.position)?b:a))
  }
  ocean=new Ocean({crowd:Q.crowd,floor:sandHeight,radius:openRadius,rocks,current:surgeAt})
- for(const s of species)s.fish=ocean.fish.filter(f=>f.id===s.id)
+ ocean.giants=bottom.list.filter(f=>f.kind==='cruise');everyone=[...ocean.fish,...bottom.list]
+ for(const s of species.slice(0,FIRST))s.fish=ocean.fish.filter(f=>f.id===s.id)
  // Let shoals settle before the first frame.
  for(let i=0;i<150;i++)ocean.step(1/30)
- if(params.has('debug'))window.pelagia={ocean,species,camera,scene,renderer,track,governor,tier,setEye:(...a)=>eye.set(...a),turn:(y,p)=>{yaw=y;pitch=p}}
+ if(params.has('debug'))window.pelagia={ocean,bottom,species,camera,scene,renderer,track,governor,tier,setEye:(...a)=>eye.set(...a),turn:(y,p)=>{yaw=y;pitch=p}}
  drawWater=waterPass(renderer,scene,camera)
  if(indirect&&renderer.backend.isWebGPUBackend){
  const ctx=canvas.getContext('2d'),rt=new T.RenderTarget(64,64)

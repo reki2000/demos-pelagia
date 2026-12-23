@@ -71,7 +71,8 @@ function layer(scene,{tex,rect,size,photo,depth,nx=16,ny=12,sway,haze=.42,order,
  m.colorNode=submerge(s.rgb.mul(mix(vec3(1),lit,.8)).mul(tint),haze)
  // A photo cannot be seen edge-on; fade it before it stretches into streaks.
  m.opacityNode=at?s.a:s.a.mul(abs(normalWorld.normalize().dot(cameraPosition.sub(positionWorld).normalize())).smoothstep(.03,.12))
- const o=new T.Mesh(g,m);o.renderOrder=order;o.frustumCulled=false
+ const o=new T.Mesh(g,m);o.renderOrder=order
+ g.computeBoundingSphere();g.boundingSphere.radius*=1.15
  if(at){o.position.set(...at);o.rotation.y=yaw;if(flip)o.scale.x=-1}
  else{o.rotation.y=yaw;if(flip)o.scale.x=-1}
  scene.add(o)
@@ -137,12 +138,12 @@ export function sand(scene,rocks){
  for(const [x,,z,s] of rocks)open=open.mul(q.sub(vec2(x,z)).length().smoothstep(.7*s,2.4*s).mul(.55).add(.45))
  const base=mix(vec3(.70,.67,.58),vec3(1.0,.97,.86),grit.smoothstep(.3,.72)).mul(sin(line).mul(.05).mul(near).add(.95))
  m.colorNode=submerge(base.mul(sunlight(w,n,{glow:2.1})).mul(open))
- const o=new T.Mesh(g,m);o.renderOrder=-10;o.frustumCulled=false;scene.add(o)
+ const o=new T.Mesh(g,m);o.renderOrder=-19;o.frustumCulled=false;scene.add(o)
 }
 
 export function benthos(scene,extra){
  const pos=[],cols=[],idx=[],data=[],tau=2*Math.PI
- const stone={p:[],c:[],i:[]},unit=new T.IcosahedronGeometry(1,Q.strands<.5?5:8)
+ const stone={p:[],c:[],i:[]},unit=welded(new T.IcosahedronGeometry(1,Q.strands<.5?5:8)),blocks=[],tufts=[],taken=[],weeds=[]
  const dark=new T.Color(0x14282c),rust=new T.Color(0x8a5268),moss=new T.Color(0x6d9478),shade=new T.Color()
  function rock(x,y,z,w,h){
  const v=unit.attributes.position,b=stone.p.length/3,turn=rnd()*tau,ox=rnd()*9
@@ -158,7 +159,7 @@ export function benthos(scene,extra){
  shade.copy(dark).lerp(rust,Math.max(0,.45*n+.24)).lerp(moss,Math.max(0,e*.65+n*.2)).multiplyScalar(cavity*1.5)
  stone.c.push(shade.r,shade.g,shade.b)
  }
- for(let i=0;i<v.count;i++)stone.i.push(b+i)
+ for(const i of unit.index.array)stone.i.push(b+i)
  }
  function strand(x,y,z,a,h,r,spread,leaf,root,tip){
  const b=pos.length/3,steps=leaf?18:15,sides=leaf?7:8,phase=rnd()*tau,twist=rnd()*2.6-1.3
@@ -180,32 +181,32 @@ export function benthos(scene,extra){
  }
  const leaves=Math.round(15*Q.strands),arms=Math.round(136*(Q.strands*.5+.5)),thick=1+(1-Q.strands)*.35
  for(const [i,[x,y,z,s]] of gardens.entries()){
- const depth=(6.98+y)/2
+ const depth=(6.98+y)/2;blocks.push(stone.i.length);tufts.push(idx.length)
  rock(x,y-depth,z,1.32*s,depth)
  for(let j=0;j<8;j++){const a=j*2.4;rock(x+Math.cos(a)*.91*s,y-depth-.13,z+Math.sin(a)*.7*s,.73*s,depth*(.65+rnd()*.42))}
  for(let j=0;j<8;j++){
  const angle=j*2.4,rx=x+s*Math.cos(angle)*1.02,rz=z+s*Math.sin(angle)*.88
  rock(rx+.1,y-depth-.38,rz+.1,.48*s,depth-.11)
+ taken.push([rx,rz,.3*s]);weeds.push([rx+Math.cos(angle)*.3*s,y-1.02,rz+Math.sin(angle)*.3*s])
  const height=s*(.6+rnd()*1.25)*(Math.sin(angle)>.3?.54:1)
  for(let k=0;k<leaves;k++)strand(rx+rnd()*.24,y-1.02,rz+rnd()*.19,rnd()*tau,height*(.62+rnd()*.64),s*(.024+rnd()*.045)*thick,s*(.12+rnd()*.8),true,new T.Color(0x06302c),new T.Color([0x7d9444,0x3b8e70,0x6f9a5c,0x9c9148][k%4]))
  }
  for(let j=0;j<2;j++){
  const center=x+(j?.51:-.17)*s,cz=z+(j?.51:.14)*s,size=s*(j?.57:1)
  const palette=[[0x8a3a4c,0xf2b79c],[0x2a6a68,0xb4dc92],[0x643a74,0xe49cd2]][(i+j)%3]
- rock(center,y-.26,cz,.63*size,.34)
+ rock(center,y-.26,cz,.63*size,.34);taken.push([center,cz,.62*size])
  for(let k=0;k<arms;k++){
  const a=k*2.39996,r=Math.sqrt((k+.4)/arms)
  strand(center+Math.cos(a)*r*.46*size,y-.14-r*r*.08,cz+Math.sin(a)*r*.46*size,a,size*(.55+.36*rnd()-.24*r*r),size*(.018+rnd()*.019)*thick,size*r*(.19+.21*rnd()),false,new T.Color(palette[0]),new T.Color(palette[1]))
  }}
  }
  for(const [x,y,z,s] of extra){
- const h=(y-FLOOR)/2+.35
+ const h=(y-FLOOR)/2+.35;blocks.push(stone.i.length)
  rock(x,FLOOR+h-.35,z,1.5*s,h);for(let j=0;j<5;j++)rock(x+Math.cos(j*1.9)*1.2*s,FLOOR+h*.4-.3,z+Math.sin(j*1.9)*1.1*s,.7*s,h*(.55+.4*rnd()))
  }
  const w=positionWorld
  const rg=new T.BufferGeometry();rg.setAttribute('position',new T.Float32BufferAttribute(stone.p,3));rg.setAttribute('tint',new T.Float32BufferAttribute(stone.c,3))
- // The icosphere is unindexed; average its normals analytically by position.
- smoothNormals(rg)
+ rg.setIndex(stone.i);rg.computeVertexNormals()
  // Project from three sides, so steep faces are not streaked.
  const rm=new T.MeshBasicNodeMaterial(),nw=normalWorld.normalize(),k=pow(abs(nw),3),share=k.div(k.x.add(k.y).add(k.z))
  const tri=f=>noise(w.zy.mul(f)).mul(share.x).add(noise(w.xz.mul(f)).mul(share.y)).add(noise(w.xy.mul(f)).mul(share.z))
@@ -213,7 +214,10 @@ export function benthos(scene,extra){
  const rough=wide.g.mul(.55).add(mid.b.mul(.45)),bump=mid.gb.sub(.5).add(close.gb.sub(.5).mul(.7)).mul(1.2)
  const crust=mix(mix(attribute('tint','vec3'),vec3(.42,.36,.24),wide.b.smoothstep(.5,.72).mul(.5)).mul(rough.mul(1.1).add(.1)).mul(fine.mul(1.9).add(.25)),vec3(.40,.17,.26),mid.g.smoothstep(.6,.74).mul(fine))
  rm.colorNode=submerge(crust.mul(sunlight(w,nw.add(vec3(bump.x,bump.x.mul(bump.y),bump.y)).normalize())))
- const r=new T.Mesh(rg,rm);r.frustumCulled=false;r.renderOrder=-9;scene.add(r)
+ // Nearest things first, sand and open water last: whatever is hidden behind
+ // a rock then never runs its shader.
+ const place=(whole,starts,m,to)=>{for(const part of whole.parts??=pieces(whole,starts)){const o=new T.Mesh(part,m);o.renderOrder=-20;to.add(o)}}
+ place(rg,blocks,rm,scene)
 
  const g=new T.BufferGeometry()
  for(const [name,arr] of Object.entries({position:pos,tint:cols,flow:data}))g.setAttribute(name,new T.Float32BufferAttribute(arr,3))
@@ -231,19 +235,39 @@ export function benthos(scene,extra){
  const gloss=pow(face.dot(view.add(vec3(...sunDir.toArray())).normalize()).max(0),22).mul(.16)
  const tone=attribute('tint','vec3').mul(streak).mul(root)
  m.colorNode=submerge(tone.mul(sunlight(w,face,{taps:Math.min(3,Q.taps),bias:.22})).add(tone.mul(through)).add(vec3(.6,.85,.9).mul(gloss)))
- const o=new T.Mesh(g,m);o.frustumCulled=false;o.renderOrder=-9;scene.add(o)
+ place(g,tufts,m,scene)
+ // What a creature dropped at (x,z) would land on.
+ const solid=rg.parts.map(p=>new T.Mesh(p,new T.MeshBasicMaterial())),down=new T.Raycaster(),from=new T.Vector3(),drop=new T.Vector3(0,-1,0)
+ const perch=(x,z)=>{
+ down.set(from.set(x,4,z),drop);const hit=down.intersectObjects(solid,false)[0],floor=sandHeight(x,z)
+ return hit&&hit.point.y>floor?{y:hit.point.y,n:hit.face.normal.clone()}:{y:floor,n:new T.Vector3(0,1,0)}
+ }
  if(Q.solidShadow){
- const a=new T.Mesh(rg,shadowMaterial());a.frustumCulled=false;shadowScene.add(a)
- const b=new T.Mesh(g,shadowMaterial(m.positionNode));b.frustumCulled=false;shadowScene.add(b)
+ place(rg,blocks,shadowMaterial(),shadowScene);place(g,tufts,shadowMaterial(m.positionNode),shadowScene)
  }
+ return {perch,taken,weeds}
 }
-function smoothNormals(g){
- g.computeVertexNormals()
- const p=g.attributes.position,n=g.attributes.normal,sum=new Map(),keys=[]
+// Share the corners of an unindexed solid, so each is computed once, not six times.
+function welded(g){
+ const p=g.attributes.position,seen=new Map(),pos=[],idx=[],out=new T.BufferGeometry()
  for(let i=0;i<p.count;i++){
- const k=Math.round(p.getX(i)*2e3)+','+Math.round(p.getY(i)*2e3)+','+Math.round(p.getZ(i)*2e3);keys.push(k)
- const s=sum.get(k)||sum.set(k,new T.Vector3()).get(k);s.x+=n.getX(i);s.y+=n.getY(i);s.z+=n.getZ(i)
+ const c=[p.getX(i),p.getY(i),p.getZ(i)],k=c.map(v=>Math.round(v*1e4)).join()
+ if(!seen.has(k)){seen.set(k,pos.length/3);pos.push(...c)}
+ idx.push(seen.get(k))
  }
- for(const v of sum.values())v.normalize()
- keys.forEach((k,i)=>{const v=sum.get(k);n.setXYZ(i,v.x,v.y,v.z)})
+ out.setAttribute('position',new T.Float32BufferAttribute(pos,3));out.setIndex(idx)
+ return out
+}
+// Split one big mesh by site. The parts share its vertex buffers, and those
+// outside the view are skipped.
+function pieces(whole,starts){
+ const all=whole.index.array,p=whole.attributes.position,v=new T.Vector3()
+ return starts.map((from,i)=>{
+ const part=new T.BufferGeometry(),list=all.slice(from,starts[i+1]??all.length),box=new T.Box3()
+ for(const k in whole.attributes)part.setAttribute(k,whole.attributes[k])
+ part.setIndex(new T.BufferAttribute(list,1))
+ for(const k of list)box.expandByPoint(v.fromBufferAttribute(p,k))
+ part.boundingSphere=box.getBoundingSphere(new T.Sphere());part.boundingSphere.radius+=.5
+ return part
+ })
 }

@@ -49,6 +49,9 @@ function filament(id,u,v){
 const gaits={default:[1,1,1,1],1:[.6,.95,1,1.45],2:[.6,.95,1,1.45],16:[.6,.95,1,1.45],14:[.42,.65,1,1.7],30:[.42,.65,1,1.7],18:[.5,.85,3.2,.8],19:[.0,.95,1.8,1.35],24:[.5,.7,1.5,1.5],0:[1.15,1,1.2,1.4],28:[1.15,1,1.2,1.4],27:[1.1,1.1,.7,.7],8:[1.1,1.15,.8,.8],9:[.9,1,1,1.2],10:[1.25,1,1.2,.8],29:[.7,.8,.8,.8]}
 // How far the trunk bends in a turn, and how limp the tail membrane is.
 const softness={default:[1,1],18:[.75,1.7],19:[.12,1.3],1:[1,1.25],2:[1,1.25],16:[1,1.25],27:[1,.85]}
+// Share of the view height above which a fish gets the detailed mesh. Between
+// that and Q.near a mesh half as dense looks the same.
+const CLOSE=.14,MID=Q.near<CLOSE
 function specimen(img,extra,id){
  const rows=[0,94,185,266,349,432,533],c=document.createElement('canvas'),ctx=c.getContext('2d'),r=id>>2
  let w=c.width=384,h=c.height=id>=24?1:Math.round((rows[r+1]-rows[r])*1.92)
@@ -182,13 +185,13 @@ function specimen(img,extra,id){
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const a=4*((h-1-y)*w+x),k=y*w+x;flipped[a]=d[k*4];flipped[a+1]=d[k*4+1];flipped[a+2]=d[k*4+2];flipped[a+3]=soft[k]*255}
  const tex=new T.DataTexture(flipped,w,h);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4
  tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter;tex.generateMipmaps=true;tex.needsUpdate=true
- const geo=build(Q.hero),lite=build(34),pos=geo.attributes.position.array
+ const geo=build(Q.hero),mid=MID?build(56):null,lite=build(34),pos=geo.attributes.position.array
  const [sx,sy]=anatomy[id]
  let shoulder=0
  for(let i=0;i<pos.length;i+=3){
  if(Math.abs(pos[i]+.5-sx*.01)<.012&&Math.abs(pos[i+1]-(.5-sy*.01)*h/w)<.018)shoulder=Math.max(shoulder,pos[i+2])
  }
- return {geo,lite,thumb,tex,shoulder:shoulder-.003,ratio:h/w}
+ return {geo,mid,lite,thumb,tex,shoulder:shoulder-.003,ratio:h/w}
 }// Landmarks in each fish's 250 x 125 reference frame. Eye centre/radius,
 // tip of the mouth, corner offset and rear edge of the operculum.
 const landmarks=[
@@ -395,10 +398,11 @@ export class Species{
  constructor(scene,atlas,extra,id,count){
  this.id=id;this.model=specimen(atlas,extra,id);this.thumb=this.model.thumb
  const {m,position,mode}=bodyMaterial(this.model,id),fm=finMaterial(this.model,id,mode),sm=shadowMaterial(position)
- this.levels=[[this.model.geo,14,48],[this.model.lite,3,8]].map(([geo,radial,rays],i)=>{
- const inst=instances(count),bg=instanced(geo,inst),fg=instanced(finGeometry(this.model,id,radial,rays),inst)
+ this.levels=[[this.model.geo,14,48],...MID?[[this.model.mid,7,24]]:[],[this.model.lite,3,8]].map(([geo,radial,rays],i)=>{
+ // A shadow texel is coarser than the light mesh, so shadows always use that.
+ const inst=instances(count),bg=instanced(geo,inst),dark=geo===this.model.lite?bg:instanced(this.model.lite,inst),fg=instanced(finGeometry(this.model,id,radial,rays),inst)
  const add=(g,m,to,order)=>{const o=new T.Mesh(g,m);o.frustumCulled=false;o.renderOrder=order;to.add(o);return o}
- return {inst,body:add(bg,m,scene,0),fin:add(fg,fm,scene,5),shadow:add(bg,sm,shadowScene,0)}
+ return {inst,body:add(bg,m,scene,0),fin:add(fg,fm,scene,5),shadow:add(dark,sm,shadowScene,0)}
  })
  }
  fill(list,camera,planes,hidden){
@@ -412,7 +416,7 @@ export class Species{
  let seen=true
  for(const pl of planes)if(pl.distanceToPoint(f.p)<-f.size-1.2){seen=false;break}
  if(!seen)continue
- const l=this.levels[f.size/f.range>Q.near?0:1].inst,a=l.array,o=l.n++*STRIDE,q=f.q
+ const share=f.size/f.range,l=this.levels[share<=Q.near?this.levels.length-1:MID&&share<=CLOSE?1:0].inst,a=l.array,o=l.n++*STRIDE,q=f.q
  a[o]=f.p.x;a[o+1]=f.p.y;a[o+2]=f.p.z;a[o+3]=f.size
  a[o+4]=q.x;a[o+5]=q.y;a[o+6]=q.z;a[o+7]=q.w
  a[o+8]=f.lag[0];a[o+9]=f.lag[1];a[o+10]=f.lag[2];a[o+11]=f.lagY
@@ -423,7 +427,7 @@ export class Species{
  }
  for(const l of this.levels){
  const n=l.inst.n
- l.body.geometry.instanceCount=l.fin.geometry.instanceCount=n;l.body.visible=l.fin.visible=l.shadow.visible=n>0
+ l.body.geometry.instanceCount=l.fin.geometry.instanceCount=l.shadow.geometry.instanceCount=n;l.body.visible=l.fin.visible=l.shadow.visible=n>0
  if(n)l.inst.buffer.needsUpdate=true
  }}
 }

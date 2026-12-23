@@ -26,6 +26,14 @@ export const counts=crowd=>{
  for(const g of groups)n[g[0]]+=g[7]?Math.max(5,Math.round(g[1]*crowd)):g[1]
  return n
 }
+// Neighbour search scratch: the seven nearest, and the two nearest large ones.
+const near7=new Int32Array(7),dist7=new Float64Array(7),big=new Int32Array(9),bigDist=new Float64Array(9)
+function insert(list,dist,n,cap,i,d){
+ let k=n<cap?n:cap-1
+ while(k>0&&dist[k-1]>d){dist[k]=dist[k-1];list[k]=list[k-1];k--}
+ dist[k]=d;list[k]=i
+ return n<cap?n+1:n
+}
 const a=new V(),b=new V(),c=new V(),flow=new V(),euler=new Euler(0,0,0,'YZX')
 export class Ocean{
  constructor({crowd=1,floor,radius,rocks,current}){
@@ -79,7 +87,7 @@ export class Ocean{
  if(f.burst||f.cool>0)return false
  f.away.copy(direction).setY(clamp(direction.y,-.45,.45)).normalize()
  const want=Math.atan2(f.away.z,-f.away.x),d=wrap(want-f.yaw)
- f.side=Math.abs(d)<.12?(rnd()<.5?-1:1):Math.sign(d);f.burst=1;f.clock=0;f.power=power*span(.85,1.15);f.goal=want;f.cool=span(2.2,4.5)
+ f.side=Math.abs(d)<.12?(rnd()<.5?-1:1):Math.sign(d);f.burst=1;f.clock=0;f.power=power*span(.85,1.15);f.goal=want;f.cool=span(2.2,4.5);this.onburst?.(f)
  return true
  }
  startle(f,from,hop=0){
@@ -115,17 +123,27 @@ export class Ocean{
  f.state='transit';f.timer=24
  }}
  }
+ // Positions in one flat array: this scan is the busiest loop of the simulation.
+ const n=fish.length,at=this.at??=new Float64Array(n*3)
+ for(let i=0;i<n;i++){const p=fish[i].p;at[i*3]=p.x;at[i*3+1]=p.y;at[i*3+2]=p.z}
  for(let i=0;i<fish.length;i++){
  const f=fish[i]
  if((this.tick+i)%6===0){
  // Seven nearest companions, plus anybody else within touching distance.
  f.near.length=0
- const list=[],reach=f.kind==='shoal'?1.7:1.4
- for(const g of fish)if(g!==f){const d=g.p.distanceToSquared(f.p);if(d<reach*reach)list.push([d,g])}
- list.sort((x,y)=>x[0]-y[0])
- for(let k=0,m=0;k<list.length&&m<9;k++){const g=list[k][1];if(k<7||g.size>f.size*1.5){f.near.push(g);m++}}
+ const reach=(f.kind==='shoal'?1.7:1.4)**2,x=at[i*3],y=at[i*3+1],z=at[i*3+2],large=f.size*1.5
+ let m=0,l=0
+ for(let k=0,o=0;k<n;k++,o+=3){
+ const dx=at[o]-x,dy=at[o+1]-y,dz=at[o+2]-z,d=dx*dx+dy*dy+dz*dz
+ if(d>=reach||k===i)continue
+ if(m<7||d<dist7[6])m=insert(near7,dist7,m,7,k,d)
+ if(fish[k].size>large&&(l<9||d<bigDist[8]))l=insert(big,bigDist,l,9,k,d)
+ }
+ for(let k=0;k<m;k++)f.near.push(fish[near7[k]])
+ for(let k=0;k<l&&f.near.length<9;k++)if(m===7&&bigDist[k]>dist7[6])f.near.push(fish[big[k]])
  }
  this.move(f,dt,t,eye,eyeSpeed,selected)
+ at[i*3]=f.p.x;at[i*3+1]=f.p.y;at[i*3+2]=f.p.z
  }
  }
  move(f,dt,t,eye,eyeSpeed,selected){
@@ -189,6 +207,8 @@ export class Ocean{
  if(p.y>4.6)want.y-=(p.y-4.6)*2
  const out=Math.hypot(p.x,p.z),limit=this.radius(p.x,p.z)
  if(out>limit-1.2){const k=(out-limit+1.2)*1.6;want.x-=p.x/out*k;want.z-=p.z/out*k}
+ // Make way for anything big that is not a fish.
+ for(const g of this.giants??[]){a.copy(p).sub(g.p);const d=a.length(),r=g.size*.62+size*.5+.25;if(d<r)want.addScaledVector(a,(r-d)*4/Math.max(d,.2))}
  if(eye&&f!==selected&&f.state!=='transit'){const d=p.distanceTo(eye),r=.75+size*.7;if(d<r)want.addScaledVector(a.copy(p).sub(eye),(r-d)*3/Math.max(d,.2))}
  // Steering
  if(want.lengthSq()<1e-5)want.copy(f.forward)

@@ -132,7 +132,7 @@ export function surgeAt(p,out,t=clock.value){
 }
 
 export function dome(scene){
- const m=new T.MeshBasicNodeMaterial({side:T.BackSide,depthWrite:false,depthTest:false})
+ const m=new T.MeshBasicNodeMaterial({side:T.BackSide,depthWrite:false})
  const dir=positionWorld.sub(cameraPosition).normalize(),tint=waterTint(dir)
  const d=float(SURFACE).sub(cameraPosition.y).div(dir.y.max(.03)),hit=cameraPosition.xz.add(dir.xz.mul(d)),s=clock
  const lod=d.mul(.05).clamp(0,5)
@@ -154,8 +154,7 @@ export function dome(scene){
  const seen=mix(mirror,sky,open)
  const far=vec3(d.mul(-.06).exp(),d.mul(-.026).exp(),d.mul(-.022).exp())
  m.colorNode=mix(tint,seen,far.mul(dir.y.smoothstep(.02,.12)))
- const o=new T.Mesh(new T.SphereGeometry(60,48,32),m);o.frustumCulled=false;o.renderOrder=-20
- o.onBeforeRender=(_,__,c)=>{};scene.add(o)
+ const o=new T.Mesh(new T.SphereGeometry(86,48,32),m);o.frustumCulled=false;o.renderOrder=-18;scene.add(o)
  return camera=>{o.position.copy(camera.position)}
 }
 
@@ -223,6 +222,8 @@ export function waterPass(renderer,scene,camera){
  let col=sum.div(weight)
  // Sunbeams: brighter toward the sun, stopped by the first surface.
  const length=depth.mul(sight.length()).min(24)
+ // Their light is soft, so it is gathered at half resolution and spread back
+ // over pixels at a similar distance.
  let shafts=float(0)
  for(let i=0;i<Q.shafts;i++){
  const p=origin.add(ray.mul(length.mul(jitter.sub(.5).mul(.4).add(i+.5).div(Q.shafts))))
@@ -230,8 +231,18 @@ export function waterPass(renderer,scene,camera){
  if(Q.shaftShadow)light=light.mul(shade(p,1,.1))
  shafts=shafts.add(light)
  }
+ const half=new T.RenderTarget(1,1,{type:T.HalfFloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:false})
+ const thin=new T.MeshBasicNodeMaterial({depthTest:false,depthWrite:false}),gather=new T.QuadMesh(thin),small=uniform(new T.Vector2(1,1))
+ thin.colorNode=vec3(shafts.div(Q.shafts),depth,0)
+ const cell=coord.mul(small).sub(.5),base=cell.floor(),part=cell.sub(base)
+ let glow=float(0),share=float(0)
+ for(const [x,y] of [[0,0],[1,0],[0,1],[1,1]]){
+ const s=texture(half.texture,base.add(vec2(x+.5,y+.5)).div(small)).rg
+ const w=(x?part.x:part.x.oneMinus()).mul(y?part.y:part.y.oneMinus()).add(.001).div(abs(s.y.sub(depth)).div(depth).mul(12).add(1))
+ glow=glow.add(s.x.mul(w));share=share.add(w)
+ }
  const phase=ray.dot(sun).mul(.5).add(.5).pow(3).mul(1.5).add(.42)
- col=col.add(vec3(.22,.82,.95).mul(shafts.div(Q.shafts)).mul(length.mul(-.075).exp().oneMinus()).mul(phase).mul(.36))
+ col=col.add(vec3(.22,.82,.95).mul(glow.div(share)).mul(length.mul(-.075).exp().oneMinus()).mul(phase).mul(.36))
  const edge=coord.sub(.5).mul(vec2(1,.85)).length()
  col=col.mul(edge.smoothstep(.35,.85).mul(-.34).add(1))
  const grain=fract(sin(screenCoordinate.xy.add(fract(clock.mul(7.13)).mul(311)).dot(vec2(41.3,289.1))).mul(25731.7)).sub(.5)
@@ -241,9 +252,10 @@ export function waterPass(renderer,scene,camera){
  return ()=>{
  drawShadows(renderer,camera)
  const out=renderer.getRenderTarget(),size=out?dims.value.set(out.width,out.height):renderer.getDrawingBufferSize(dims.value)
- if(rt.width!==size.x||rt.height!==size.y)rt.setSize(size.x,size.y)
+ if(rt.width!==size.x||rt.height!==size.y){rt.setSize(size.x,size.y);small.value.set(Math.ceil(size.x/2),Math.ceil(size.y/2));half.setSize(small.value.x,small.value.y)}
  renderer.setRenderTarget(rt);renderer.render(scene,camera)
  origin.value.copy(camera.position);direction.value.setFromMatrix4(camera.matrixWorld);lens.value=focal*camera.zoom
+ renderer.setRenderTarget(half);gather.render(renderer)
  renderer.setRenderTarget(out);quad.render(renderer)
  }
 }

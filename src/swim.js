@@ -87,7 +87,7 @@ export class Ocean{
  if(f.burst||f.cool>0)return false
  f.away.copy(direction).setY(clamp(direction.y,-.45,.45)).normalize()
  const want=Math.atan2(f.away.z,-f.away.x),d=wrap(want-f.yaw)
- f.side=Math.abs(d)<.12?(rnd()<.5?-1:1):Math.sign(d);f.burst=1;f.clock=0;f.power=power*span(.85,1.15);f.goal=want;f.cool=span(2.2,4.5)
+ f.side=Math.abs(d)<.12?(rnd()<.5?-1:1):Math.sign(d);f.burst=1;f.clock=0;f.power=power*span(.85,1.15);f.goal=want;f.cool=span(2.2,4.5);this.onburst?.(f)
  return true
  }
  startle(f,from,hop=0){

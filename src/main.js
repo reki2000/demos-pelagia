@@ -3,6 +3,7 @@ import {Q,choices,choice,tier,choose,params,governor} from './quality.js'
 import {clock,focal,FOV,NEAR,FAR,focus as lensFocus,dome,particles,waterPass,surgeAt} from './water.js'
 import {reef,sand,benthos,gardens,sandHeight,openRadius} from './scenery.js'
 import {Species,names as fishNames} from './fish.js'
+import {Sound} from './sound.js'
 import {Critter} from './critters.js'
 import {Floor,FIRST,critterNames} from './crawl.js'
 import {Ocean,counts} from './swim.js'
@@ -10,7 +11,7 @@ const names=[...fishNames,...critterNames]
 const $=s=>document.querySelector(s),canvas=$('canvas'),panel=$('aside'),focus=$('#focus'),tip=$('#tip'),msg=$('#msg')
 const paths={controls:"M12 2L15 9L22 12L15 15L12 22L9 15L2 12L9 9Z",book:'M12 6Q7 3 2 5V20Q7 18 12 21Q17 18 22 20V5Q17 3 12 6V21',play:'M8 5V19M16 5V19',resume:'M6 4L20 12L6 20Z',close:'M6 6L18 18M6 18L18 6',sound:'M11 4L5 9H2V15H5L11 20ZM16 10L21 15M21 10L16 15',quality:'M3 7H12M18 7H21M3 17H6M12 17H21M15 4V10M9 14V20',on:'M11 4L5 9H2V15H5L11 20ZM15 8Q19 12 15 16M18 5Q25 12 18 19',full:'M4 9V4H9M15 4H20V9M4 15V20H9M15 20H20V15',home:'M12 2V6M12 18V22M2 12H6M18 12H22M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12M13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12'}
 const icon=k=>'<svg viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
-for(let b of document.querySelectorAll('button[id]:not(#focus)')){b.innerHTML=icon(b.id)+b.innerHTML;b.setAttribute('aria-label',b.title||b.textContent)}
+for(let b of document.querySelectorAll('button[id]:not(#focus):not(#mute)')){b.innerHTML=icon(b.id)+b.innerHTML;b.setAttribute('aria-label',b.title||b.textContent)}
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(FOV,1,NEAR,FAR),V=T.Vector3
 let renderer,W,H,selected=null,paused=false,t=0,drag,ocean,bottom,everyone=[],rocks=[],species=[],drawWater,moveDome
 function resize(){
@@ -77,6 +78,7 @@ function render(now){
  const jump=camera.position.distanceTo(lastEye),pace=dt&&jump<1?jump/dt:0;lastEye.copy(camera.position)
  if(!paused)ocean.step(dt*.73,{eye:camera.position,eyeSpeed:selected?0:pace,look:camera.getWorldDirection(looking),selected})
  if(!paused)bottom.step(dt*.73,{eye:camera.position,selected})
+ if(sound&&mix.on)sound.follow(paused?0:pace,clamp((camera.position.y+1)/5,0,1))
  move(dt)
  // A diver never hangs quite still: drift with the surge and roll a little.
  // Applied for drawing only, so it never accumulates in the controls.
@@ -105,7 +107,8 @@ function track(f){
  f.flank=Math.sin(chaseAngle-heading)<0?-1:1
  orbit=0;lift=f.critter&&f.home&&!['cruise','school','drift','hang'].includes(f.kind)?.42:.14;dolly=1;catchup=0
  }
- selected=f;stale=true;panel.hidden=true;focus.style.display=f?'flex':'none';tip.hidden=true
+ selected=f;stale=true;if(f&&sound&&mix.on)sound.bubbles(audio.currentTime+.02,5,0,.9)
+ panel.hidden=true;focus.style.display=f?'flex':'none';tip.hidden=true
  if(f)focus.innerHTML=names[f.id]+icon('close')
  wheel=0
 }
@@ -116,24 +119,44 @@ for(const [key,label] of choices){
  const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',String(key===choice));if(key==='auto')b.title='端末に合わせて調整';b.onclick=()=>choose(key);$('#tiers').append(b)
 }
 $('#now').textContent=choice==='auto'?'自動（現在: '+choices.find(c=>c[0]===tier)[1]+'）':''
-$('#quality').onclick=()=>{const q=$('#levels');q.hidden=!q.hidden;pad.hidden=true;controls.setAttribute('aria-expanded','false');$('#quality').setAttribute('aria-expanded',String(!q.hidden))}
-$('#play').onclick=()=>{paused=!paused;let b=$('#play');b.innerHTML=icon(paused?'resume':'play');b.title=paused?'再生':'一時停止';b.setAttribute('aria-label',b.title)}
+$('#quality').onclick=()=>{const q=$('#levels');q.hidden=!q.hidden;pad.hidden=$('#mixer').hidden=true;$('#sound').setAttribute('aria-expanded','false');controls.setAttribute('aria-expanded','false');$('#quality').setAttribute('aria-expanded',String(!q.hidden))}
+$('#play').onclick=()=>{paused=!paused;if(audio)applySound();let b=$('#play');b.innerHTML=icon(paused?'resume':'play');b.title=paused?'再生':'一時停止';b.setAttribute('aria-label',b.title)}
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()
-let audio,gain,audible=false
-$('#sound').onclick=()=>{
- if(!audio){
- audio=new AudioContext();gain=audio.createGain();gain.gain.value=0;gain.connect(audio.destination)
- let buf=audio.createBuffer(1,audio.sampleRate*9,audio.sampleRate),samples=buf.getChannelData(0)
- for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
- let noise=audio.createBufferSource(),filter=audio.createBiquadFilter();filter.frequency.value=340;noise.buffer=buf;noise.loop=true;noise.connect(filter).connect(gain);noise.start()
- setInterval(()=>{
- if(!audible)return
- let o=audio.createOscillator(),v=audio.createGain(),s=audio.currentTime
- o.frequency.value=350+Math.random()*740;o.frequency.exponentialRampToValueAtTime(o.frequency.value*1.45,s+.11)
- v.gain.value=.018;v.gain.exponentialRampToValueAtTime(.0001,s+.16);o.connect(v).connect(gain);o.start();o.stop(s+.18)
- },570)
+// Sound starts from a click or key, as browsers require. The choice is kept.
+const mix={on:false,music:.7,water:.7}
+try{Object.assign(mix,JSON.parse(localStorage.getItem('pelagia-sound')))}catch{}
+let sound,audio
+function applySound(){
+ if(mix.on&&!audio){
+ try{audio=new AudioContext();sound=new Sound(audio)}catch(e){console.warn(e);mix.on=false;return}
+ setInterval(()=>{if(audio.state==='running')sound.fill(audio.currentTime+2)},400);sound.fill(audio.currentTime+2)
  }
- audible=!audible;audio.resume();gain.gain.setTargetAtTime(audible?.36:0,audio.currentTime,.12);$('#sound').innerHTML=icon(audible?'on':'sound')
+ if(audio){
+ const t=audio.currentTime
+ if(mix.on&&!document.hidden)audio.resume()
+ sound.master.gain.setTargetAtTime(mix.on?1:0,t,.25);sound.music.gain.setTargetAtTime(mix.music**1.6*1.4,t,.1);sound.water.gain.setTargetAtTime(mix.water**1.6*1.4*(paused?.25:1),t,.2)
+ clearTimeout(applySound.rest);if(!mix.on||document.hidden)applySound.rest=setTimeout(()=>audio.suspend(),document.hidden?0:1500)
+ }
+ $('#sound').innerHTML=icon(mix.on?'on':'sound');$('#mute').textContent=mix.on?'オン':'オフ';$('#mute').setAttribute('aria-pressed',String(mix.on))
+}
+function keepSound(){applySound();try{localStorage.setItem('pelagia-sound',JSON.stringify(mix))}catch{}}
+$('#sound').onclick=()=>{
+ const m=$('#mixer');m.hidden=!m.hidden;$('#pad').hidden=$('#levels').hidden=true
+ for(const k of ['controls','quality'])$('#'+k).setAttribute('aria-expanded','false')
+ $('#sound').setAttribute('aria-expanded',String(!m.hidden))
+ if(!m.hidden&&!mix.on){mix.on=true;keepSound()}
+}
+$('#mute').onclick=()=>{mix.on=!mix.on;keepSound()}
+for(const k of ['music','water']){const e=$('#vol-'+k);e.value=mix[k]*100;e.oninput=()=>{mix[k]=e.value/100;mix.on=true;keepSound()}}
+$('#mute').textContent=mix.on?'オン':'オフ';$('#mute').setAttribute('aria-pressed',String(mix.on))
+if(mix.on){const wake=()=>{removeEventListener('pointerup',wake,true);removeEventListener('keydown',wake,true);applySound()};addEventListener('pointerup',wake,true);addEventListener('keydown',wake,true)}
+document.addEventListener('visibilitychange',()=>{if(audio)applySound()})
+const heard=new V()
+// Which side something is on, and how loud it is from here.
+function hear(f,power){
+ if(!mix.on||!sound)return
+ heard.copy(f.p).applyMatrix4(camera.matrixWorldInverse);const d=heard.length()
+ sound.whoosh(heard.x/Math.max(d,.5),power*f.size/(.4+d*d*.22),f.size)
 }
 // Picking: intersect the view ray with each fish as an ellipsoid.
 const ray=new T.Raycaster(),turnBack=new T.Quaternion(),o=new V(),d=new V(),shape=new V()
@@ -199,7 +222,7 @@ for(const [label,index] of [['イソギンチャク',0],['海藻の茂み',1]]){
  $('#sites').append(b)
 }
 const pad=$('#pad'),controls=$('#controls')
-controls.onclick=()=>{$('#levels').hidden=true;$('#quality').setAttribute('aria-expanded','false');pad.hidden=!pad.hidden;controls.setAttribute('aria-expanded',String(!pad.hidden))}
+controls.onclick=()=>{$('#levels').hidden=$('#mixer').hidden=true;$('#sound').setAttribute('aria-expanded','false');$('#quality').setAttribute('aria-expanded','false');pad.hidden=!pad.hidden;controls.setAttribute('aria-expanded',String(!pad.hidden))}
 for(let b of pad.querySelectorAll('button')){
  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);held.set(e.pointerId,b.dataset.key)}
  b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>held.delete(e.pointerId)
@@ -256,7 +279,7 @@ async function start(){
  b.onclick=()=>track(species[id].fish.reduce((a,b)=>b.p.distanceTo(camera.position)<a.p.distanceTo(camera.position)?b:a))
  }
  ocean=new Ocean({crowd:Q.crowd,floor:sandHeight,radius:openRadius,rocks,current:surgeAt})
- ocean.giants=bottom.list.filter(f=>f.kind==='cruise');everyone=[...ocean.fish,...bottom.list]
+ ocean.onburst=f=>hear(f,1.5);ocean.giants=bottom.list.filter(f=>f.kind==='cruise');everyone=[...ocean.fish,...bottom.list]
  for(const s of species.slice(0,FIRST))s.fish=ocean.fish.filter(f=>f.id===s.id)
  // Let shoals settle before the first frame.
  for(let i=0;i<150;i++)ocean.step(1/30)

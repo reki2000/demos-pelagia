@@ -2,7 +2,7 @@
 
 32種類の熱帯魚が泳ぐ水中を自由に移動できる、Three.js と WebGPU の3Dデモです。WebGPU が使えない場合は WebGL 2 に切り替わります。
 
-[デモを開く](https://reki2000.github.io/rgallery/assets/pelagia.htm) · [ギャラリー](https://reki2000.github.io/rgallery/#project-pelagia)
+[デモを開く](https://reki2000.github.io/demos-pelagia/) · [ギャラリー](https://reki2000.github.io/rgallery/#project-pelagia)
 
 ## 操作
 

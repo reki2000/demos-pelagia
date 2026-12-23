@@ -262,9 +262,9 @@ const at=k=>attribute(k,'vec4')
 const spin=(q,v)=>v.add(q.xyz.cross(q.xyz.cross(v).add(v.mul(q.w))).mul(2))
 // Sideways offset wanted at a point along the spine, tail membrane included.
 function sway(u,mode,lobe){
- const g=at('iGait'),b=at('iBody'),lag=at('iFin'),rear=u.smoothstep(.5,.95)
- const reach=mix(u.mul(u).mul(.155).add(.018).mul(mode.gait.x),rear.mul(.135).mul(mode.gait.y),rear).mul(b.x)
- const phase=g.x.sub(u.mul(6.6)),k=u.sub(.4),bend=mix(b.y,b.z,u.smoothstep(.22,.78)).mul(mode.soft.x)
+ const own=at('iFlex'),g=at('iGait'),b=at('iBody'),lag=at('iFin'),rear=u.smoothstep(.5,.95)
+ const reach=mix(u.mul(u).mul(.155).add(.018).mul(mode.gait.x).mul(own.w),rear.mul(.135).mul(mode.gait.y),rear).mul(b.x)
+ const phase=g.x.sub(u.mul(6.6).mul(own.z)),k=u.sub(.4),bend=mix(b.y,b.z,u.smoothstep(.22,.78)).mul(mode.soft.x)
  // The tail is a limp sheet: a wave runs out to its edge, its lobes trail its
  // middle, and it streams behind whatever the peduncle just did.
  const tail=u.smoothstep(mode.joint.sub(.038),mode.joint.add(.055)),tip=u.sub(mode.joint).div(mode.joint.sub(.97).negate()).clamp(0,1.15)
@@ -292,7 +292,7 @@ function bodyMaterial(model,id){
  const body=trunk(u,mode,abs(v.sub(.5))),pelvic=lower.mul(u.smoothstep(.39,.53).oneMinus()),anal=lower.sub(pelvic),median=upper.add(anal)
  // Ripples run backward along the fins; membranes trail the body by the lag
  // springs, and filaments read ever later links of the same chain.
- const ripple=sin(beat.mul(1.1).add(clock.mul(2.2)).sub(u.mul(15)).add(v.mul(2.4)))
+ const ripple=sin(beat.mul(1.1).add(clock.mul(2.2)).add(misc.x).sub(u.mul(15)).add(v.mul(2.4)))
  const loose=mix(mix(lag.x,lag.y,trail.smoothstep(0,.5)),lag.z,trail.smoothstep(.5,1))
  // Upright fins hinge at the back and belly: they lean, and so get shorter in
  // profile, instead of being pulled out sideways.
@@ -338,7 +338,11 @@ function bodyMaterial(model,id){
  const rim=pow(facing.abs().oneMinus(),3).mul(flesh).mul(.42)
  m.colorNode=submerge(mix(lit,waterTint(view.negate()).mul(1.25),rim))
  const rays=pow(sin(v.mul(88).add(u.mul(21))).mul(.5).add(.5),3)
- m.opacityNode=tex.a.smoothstep(.22,.62).mul(film.smoothstep(.45,1).mul(rays.mul(-.5).add(1)).mul(.34).oneMinus())
+ // The soft outline belongs to the profile. Seen nose-on, that same faded rim is
+ // the seam down the middle of the fish, so there and on flesh it stays solid.
+ const profile=abs(spin(q,vec3(body.slope.negate(),0,1).normalize()).dot(view)).smoothstep(.45,.85)
+ const cover=mix(float(1),tex.a.smoothstep(.22,.62),profile.mul(film.smoothstep(.1,.5)))
+ m.opacityNode=cover.mul(film.smoothstep(.45,1).mul(rays.mul(-.5).add(1)).mul(.34).oneMinus())
  return {m,position,mode}
 }
 function finGeometry(model,id,radial,rays){
@@ -415,7 +419,7 @@ export class Species{
  a[o+12]=f.cadence;a[o+13]=f.stroke;a[o+14]=f.effort;a[o+15]=f.turn
  a[o+16]=f.amp;a[o+17]=f.bendH;a[o+18]=f.bendT;a[o+19]=f.open
  a[o+20]=f.phase;a[o+21]=f.tone;a[o+22]=f.flash;a[o+23]=f.gape
- a[o+24]=f.archH;a[o+25]=f.archT
+ a[o+24]=f.archH;a[o+25]=f.archT;a[o+26]=f.wave;a[o+27]=f.supple
  }
  for(const l of this.levels){
  const n=l.inst.n

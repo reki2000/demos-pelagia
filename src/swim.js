@@ -38,6 +38,9 @@ export class Ocean{
  const size=length*span(.86,1.12),f={id,kind,school,size,p:new V(),v:new V(),q:new Quaternion(),forward:new V(),target:new V(),yaw:0,pitch:0,roll:0,yawRate:0,pitchRate:0,
  speed:speed*.4,cruise:speed*.75*span(.85,1.18),state:'cruise',timer:rnd()*4,phase:rnd()*TAU,cadence:rnd()*TAU,stroke:rnd()*TAU,effort:.4,turn:0,amp:.5,bendH:0,bendT:0,archH:0,archT:0,kick:0,
  open:.7,openV:0,lag:[0,0,0],lagV:[0,0,0],lagY:0,lagYV:0,gape:0,tone:span(.88,1.1),flash:kind==='shoal'?.62:.24,near:[],alarm:0,cool:span(0,3),hop:0,away:new V(),burst:0,side:1,drive:1,flank:1}
+ // Every fish has its own way of swimming: beat rate, stroke width, length of
+ // the body wave, how much of the trunk joins in, and rhythm of pulse and glide.
+ Object.assign(f,{tempo:span(.76,1.28)*clamp((.7/size)**.3,.85,1.3),reach:span(.62,1.3),wave:span(.78,1.24),supple:span(.55,1.5),rowing:span(.75,1.3),rhythm:span(.75,2.3),glide:span(.38,.9),mood:rnd()*TAU})
  const r=kind==='shoal'?.8:.75
  do f.p.set(span(-1,1),span(-1,1),span(-1,1));while(f.p.lengthSq()>1)
  f.p.multiply(school.reach).multiplyScalar(r).add(school.home);f.p.y=Math.max(f.p.y,floor(f.p.x,f.p.z)+size*.3)
@@ -208,7 +211,7 @@ export class Ocean{
  const pr=clamp((climb-f.pitch)*2.6,-1.6,1.6);f.pitchRate+=(pr-f.pitchRate)*(1-Math.exp(-dt*6));f.pitch+=f.pitchRate*dt
  f.roll+=(clamp(-f.yawRate*.13,-.38,.38)+.035*Math.sin(t*2.1+f.phase)-f.roll)*(1-Math.exp(-dt*5))
  // Beat-and-coast: most fish swim in short pulses, not at a constant pace.
- const pulse=f.burst||f.kind==='host'?1:clamp(.62+.62*Math.sin(t*(1.5+.35*Math.sin(f.phase))+f.phase)+.3*Math.sin(t*.67+f.phase*3),0,1)
+ const pulse=f.burst||f.kind==='host'?1:clamp(f.glide+.62*Math.sin(t*f.rhythm+f.phase)+.3*Math.sin(t*.67+f.phase*3),0,1)
  f.drive+=(pulse-f.drive)*(1-Math.exp(-dt*8))
  const target=f.burst?speed:speed*(.72+.5*f.drive),gain=f.burst&&f.clock>=.09&&f.clock<.42?17:target<f.speed?1.35:2.8,old=f.speed
  f.speed+=(target-f.speed)*(1-Math.exp(-dt*gain))
@@ -226,12 +229,16 @@ export class Ocean{
  const arch=clamp(pr*.3+f.pitchRate*.55,-.6,.6)+.05*Math.sin(t*1.3+f.phase*2)
  f.archH+=(arch-f.archH)*(1-Math.exp(-dt*6));f.archT+=(f.archH-f.archT)*(1-Math.exp(-dt*3))
  const pace=Math.max(0,f.speed)/size,coast=f.burst&&f.clock>.42
- const swing=coast?.08:drive?1.5:clamp(.3+(pace*.72+Math.max(0,accel)*.6)*(.35+f.drive)+Math.abs(f.pitch)*.7+Math.abs(f.yawRate)*.22,.2,1.35)
+ // Vigour drifts over tens of seconds. Effort levels off smoothly; a hard limit
+ // here would give every cruising fish the same stroke.
+ const vigour=1+.17*Math.sin(t*.31*f.rhythm+f.mood)+.1*Math.sin(t*.83+f.mood*3)
+ const work=(pace*.72+Math.max(0,accel)*.6)*(.35+f.drive)+Math.abs(f.pitch)*.7+Math.abs(f.yawRate)*.22
+ const swing=coast?.08:drive?1.5:(.24+1.05*(1-Math.exp(-work*.85)))*f.reach*vigour
  f.amp+=(swing-f.amp)*(1-Math.exp(-dt*(drive?24:5)))
- f.cadence+=dt*TAU*clamp(.6+pace*1.1+Math.max(0,f.pitch)*.8+drive*7,.5,9);f.cadence>1e4&&(f.cadence-=TAU*1500)
+ f.cadence+=dt*TAU*clamp((.6+pace*1.1*(.6+.4*f.drive)+Math.max(0,f.pitch)*.8)*f.tempo*(2-vigour)+drive*7,.35,9);f.cadence>1e4&&(f.cadence-=TAU*1500)
  const load=clamp(f.yawRate/1.6,-1,1)
  f.turn+=(load-f.turn)*(1-Math.exp(-dt*7));f.effort+=((f.state==='loiter'||f.state==='rest'?.75:.35)+Math.abs(load)*.4+(accel<-.3?.35:0)-f.effort)*(1-Math.exp(-dt*5))
- f.stroke+=dt*TAU*(f.burst?.3:.75+.35*f.effort+.35*Math.min(1.5,pace))*(size<.5?1.5:1)
+ f.stroke+=dt*TAU*(f.burst?.3:.75+.35*f.effort+.35*Math.min(1.5,pace))*(size<.5?1.5:1)*f.rowing
  if(accel<-.35||Math.abs(load)>.6)open=f.burst&&f.clock<.6?open:1
  f.openV+=((open-f.open)*(f.burst?420:70)-f.openV*(f.burst?34:13))*dt;f.open=clamp(f.open+f.openV*dt,0,1.12)
  f.gape+=(gape-f.gape)*(1-Math.exp(-dt*18))

@@ -41,6 +41,18 @@ test('ordinary turns and climbs flex the body, tail after head',()=>{
  }})
  assert.ok(n>100);assert.ok(turn/n>.4,'bend '+turn/n);assert.ok(lag/n>.03,'tail lag '+lag/n);assert.ok(climb>.2,'arch '+climb)
 })
+test('no two fish of a shoal share a stroke',()=>{
+ const o=make();run(o,5)
+ const list=o.fish.filter(f=>f.kind==='shoal'),was=list.map(f=>f.cadence),amp=list.map(()=>0);let n=0
+ run(o,20,()=>{n++;list.forEach((f,i)=>amp[i]+=f.amp)})
+ const spread=v=>{const m=v.reduce((a,b)=>a+b)/v.length;return Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/v.length)/m}
+ for(const s of o.schools.filter(s=>s.kind==='shoal'&&s.members.length>9)){
+ const at=list.map((f,i)=>i).filter(i=>list[i].school===s)
+ const beat=spread(at.map(i=>list[i].cadence-was[i])),width=spread(at.map(i=>amp[i]/n))
+ console.log('species',s.id,'beat',beat.toFixed(2),'width',width.toFixed(2))
+ assert.ok(beat>.1,'beat rates too alike: '+beat);assert.ok(width>.12,'strokes too alike: '+width)
+ }
+})
 test('clownfish never leave their anemone',()=>{
  const o=make(),s=o.schools[0];let far=0
  run(o,60,()=>{for(const f of s.members)far=Math.max(far,f.p.distanceTo(s.home))})

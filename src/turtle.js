@@ -8,7 +8,10 @@ const step=(x,a,b)=>{const t=min(1,max(0,(x-a)/(b-a)));return t*t*(3-2*t)},lerp=
 const blend=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)]
 const line=(p,x)=>{let i=0;while(i<p.length-2&&x>p[i+1][0])i++;const t=min(1,max(0,(x-p[i][0])/(p[i+1][0]-p[i][0])));return p[i].map((v,k)=>k?lerp(v,p[i+1][k],t*t*(3-2*t)):x)}
 const hash=(x,y)=>{const h=S(x*127.1+y*311.7)*43758.5453;return h-Math.floor(h)}
-function noise(x,y){const i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j,u=a*a*(3-2*a),v=b*b*(3-2*b);return lerp(lerp(hash(i,j),hash(i+1,j),u),lerp(hash(i,j+1),hash(i+1,j+1),u),v)}
+// Smooth noise reads its random numbers from a table; hashing each is slow.
+const table=new Float32Array(65536);for(let i=0;i<65536;i++)table[i]=hash(i&255,i>>8)
+const cellNoise=(i,j)=>table[(j&255)<<8|i&255]
+function noise(x,y){const i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j,u=a*a*(3-2*a),v=b*b*(3-2*b);return lerp(lerp(cellNoise(i,j),cellNoise(i+1,j),u),lerp(cellNoise(i,j+1),cellNoise(i+1,j+1),u),v)}
 const cloud=(x,y)=>noise(x,y)*.55+noise(x*2.1+7,y*2.1)*.3+noise(x*4.3,y*4.3+3)*.15
 // Panels of the texture: x, y, width, height in pixels.
 const panels={shell:[0,0,1024,512],head:[0,512,512,512],flipper:[512,512,512,256],belly:[512,768,512,128],under:[512,896,512,128]}
@@ -16,9 +19,22 @@ const panels={shell:[0,0,1024,512],head:[0,512,512,512],flipper:[512,512,512,256
 // a taper to a blunt point.
 const LENGTH=.84,FRONT=-.4
 const halfWidth=t=>.335*(t<.4?pow(S(min(1,(t+.012)/.412)*PI/2),.62):pow(C(min(1,(t-.4)/.606)*PI/2),.66)*(1-.06*S((t-.4)/.6*PI)))
-const rim=[];for(let i=0;i<=240;i++){const a=(1-C(i/240*PI))/2;rim.push([a*LENGTH,halfWidth(a)])}
+const RIM=1200,rim=[];for(let i=0;i<=RIM;i++){const a=(1-C(i/RIM*PI))/2;rim.push([a*LENGTH,halfWidth(a)])}
 let trail=0;const along=rim.map((p,i)=>i?trail+=hypot(p[0]-rim[i-1][0],p[1]-rim[i-1][1]):0)
+// Distance to the rim and position along it, on a lattice over half the shell:
+// looking up a million pixels one by one would hold up the page for seconds.
+const NU=256,NR=64,lattice=new Float32Array((NU+1)*(NR+1)*2)
+for(let i=0;i<=NU;i++)for(let j=0;j<=NR;j++){
+ const x=i/NU*LENGTH,z=j/NR*halfWidth(i/NU);let d=9,near=0
+ for(let k=0;k<=RIM;k++){const a=x-rim[k][0],b=z-rim[k][1],q=a*a+b*b;if(q<d){d=q;near=k}}
+ lattice[(i*(NR+1)+j)*2]=sqrt(d);lattice[(i*(NR+1)+j)*2+1]=along[near]/trail
+}
+function toRim(u,r,m){
+ const x=min(NU-1e-3,max(0,u*NU)),y=min(NR-1e-3,max(0,r*NR)),i=x|0,j=y|0,a=x-i,b=y-j,k=(i*(NR+1)+j)*2+m,l=k+(NR+1)*2
+ return (lattice[k]*(1-b)+lattice[k+2]*b)*(1-a)+(lattice[l]*(1-b)+lattice[l+2]*b)*a
+}
 const seams=[.055,.205,.395,.585,.765,.915],apex=[.13,.3,.49,.675,.845]
+const gamma=Uint8Array.from({length:4096},(_,i)=>Math.round(255*pow(i/4095,1/2.2)))
 // Every pixel first learns which plate it is on, then how far it is from a seam.
 function plates([X,Y,W,H],id,paint,data){
  const n=W*H,own=new Int16Array(n),far=new Float32Array(n)
@@ -28,18 +44,17 @@ function plates([X,Y,W,H],id,paint,data){
  for(let y=H-1;y>=0;y--)for(let x=W-1;x>=0;x--){const k=y*W+x;if(x+1<W)far[k]=min(far[k],far[k+1]+1);if(y+1<H){far[k]=min(far[k],far[k+W]+1);if(x)far[k]=min(far[k],far[k+W-1]+1.41);if(x+1<W)far[k]=min(far[k],far[k+W+1]+1.41)}}
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
  const k=y*W+x,c=paint((x+.5)/W,(y+.5)/H,own[k],far[k]),o=((Y+y)*SIZE+X+x)*4
- for(let m=0;m<3;m++)data[o+m]=255*pow(min(1,max(0,c[m])),1/2.2)
+ for(let m=0;m<3;m++)data[o+m]=gamma[min(1,max(0,c[m]))*4095|0]
  data[o+3]=255
  }
 }
-const cell=(seeds,sx=1,sy=1)=>(u,v)=>{let best=9,n=0;for(let i=0;i<seeds.length;i++){const p=seeds[i],d=hypot((u-p[0])*sx,(v-p[1])*sy)/(p[2]||1);if(d<best){best=d;n=i}}return n}
+const cell=(seeds,sx=1,sy=1)=>(u,v)=>{let best=99,n=0;for(let i=0;i<seeds.length;i++){const p=seeds[i],a=(u-p[0])*sx,b=(v-p[1])*sy,d=(a*a+b*b)/(p[2]*p[2]);if(d<best){best=d;n=i}}return n}
 export function paintTurtle(rgb){
  const data=new Uint8Array(SIZE*SIZE*4),brown=rgb(0x4a3a1d),olive=rgb(0x4f5128),amber=rgb(0xb5843c),gold=rgb(0xd9b468),dark=rgb(0x1f1a10),cream=rgb(0xe8d9ac),scale=rgb(0x3b3524),umber=rgb(0x5b4a2b)
  // Carapace: u from front to back, v from the left edge over to the right.
  const middle={},shell=(u,v)=>{
- const r=A(v-.5)*2,w=halfWidth(u),x=u*LENGTH,z=r*w,side=v<.5?0:1
- let d=9,near=0;for(let i=0;i<=240;i+=2){const q=hypot(x-rim[i][0],z-rim[i][1]);if(q<d){d=q;near=i}}
- const s=along[near]/trail
+ const r=A(v-.5)*2,w=widthAt(u),x=u*LENGTH,z=r*w,side=v<.5?0:1
+ const d=toRim(u,r,0),s=toRim(u,r,1)
  if(d<.05*(1-.25*S(u*PI))){if(s<.045)return 0;return 1+side*20+min(11,(s-.045)/.955*12|0)}
  let i=0;while(i<4&&u>seams[i+1])i++
  // Vertebrals are hexagons: narrow where they meet, wide in their middle.
@@ -48,11 +63,11 @@ export function paintTurtle(rgb){
  let j=0;while(j<3&&u>apex[j+1]+(z-.1)*.16)j++
  return 60+j+side*10
  }
- const [,,W,H]=panels.shell,ids=new Map()
- for(let y=0;y<H;y+=4)for(let x=0;x<W;x+=4){const u=x/W,v=y/H,k=shell(u,v),m=ids.get(k)||[0,0,0];m[0]+=u*LENGTH;m[1]+=(v-.5)*2*halfWidth(u);m[2]++;ids.set(k,m)}
+ const [,,W,H]=panels.shell,ids=new Map(),wide=Float32Array.from({length:W},(_,x)=>halfWidth((x+.5)/W)),widthAt=u=>wide[min(W-1,u*W|0)]
+ for(let y=0;y<H;y+=4)for(let x=0;x<W;x+=4){const u=x/W,v=y/H,k=shell(u,v),m=ids.get(k)||[0,0,0];m[0]+=u*LENGTH;m[1]+=(v-.5)*2*widthAt(u);m[2]++;ids.set(k,m)}
  for(const [k,m] of ids)middle[k]=[m[0]/m[2]+(k>=50?.035:0),m[1]/m[2]*(k>=60?.86:1)]
  plates(panels.shell,shell,(u,v,k,d)=>{
- const x=u*LENGTH,z=(v-.5)*2*halfWidth(u),c=middle[k]||[x,z],a=Math.atan2(z-c[1],x-c[0]),l=hypot(x-c[0],z-c[1]),rimmed=k<50
+ const x=u*LENGTH,z=(v-.5)*2*widthAt(u),c=middle[k]||[x,z],a=Math.atan2(z-c[1],x-c[0]),l=hypot(x-c[0],z-c[1]),rimmed=k<50
  // Streaks fan out from the oldest part of each scute, broken by mottling.
  const patch0=cloud(x*24+k*3,z*24),ray=noise(a*(rimmed?3.4:7.5)+k*9,l*13+k)*.5+noise(a*17+k*5,l*30)*.3+patch0*.2,patch=cloud(x*15+k,z*15)
  let q=blend(brown,olive,step(cloud(x*7,z*7+5),.3,.7))

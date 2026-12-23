@@ -1,42 +1,29 @@
 import * as T from 'three/webgpu'
 import {positionWorld,cameraPosition,positionGeometry,normalGeometry,attribute,texture,uv,vec2,vec3,float,sin,cos,uniform,mix,abs,pow,varying} from 'three/tsl'
 import {Q} from './quality.js'
+import {bodies,lineAt} from './bodies.js'
 import {clock,submerge,sunlight,waterTint,shadowScene,shadowMaterial,sunDir} from './water.js'
 const V=T.Vector3
 export const names='カクレクマノミ ナンヨウハギ キイロハギ ハシナガチョウチョウウオ タテジマキンチャクダイ チョウハン ニシキヤッコ ツノダシ キンギョハナダイ デバスズメダイ アケボノハゼ シリキルリスズメダイ トゲチョウチョウウオ フレームエンゼル ニセモチノウオ クレナイニセスズメ パウダーブルータン ヒフキアイゴ ムラサメモンガラ ミナミハコフグ マンジュウイシモチ プテラポゴン・カウデルニ オヤビッチャ ソメワケヤッコ ニシキテグリ ロイヤルグラマ ミスジリュウキュウスズメダイ ヨスジフエダイ ハマクマノミ クダゴンベ クギベラ ハナグロチョウチョウウオ'.split(' ')
-// Shoulder (u,v), tip reach, fan half-angle, caudal joint, dorsal/ventral
-// insertions at midbody, ray colour. Measurements in atlas percentages.
-const anatomy=[
- [37,62,16,39,74,26,78,0xf16b22],[33,56,15,27,75,23,78,0x254cc0],
- [33,62,15,26,74,27,79,0xffdf44],[34,58,14,32,72,14,83,0xdeb469],
- [39,54,17,30,78,22,78,0x3262ae],[36,57,14,29,73,21,80,0xffde64],
- [36,54,16,28,76,21,77,0xfcb347],[34,57,14,26,57,32,79,0xeee3af],
- [30,55,16,29,66,29,71,0xff9563],[32,52,17,27,73,23,70,0x79c7bd],
- [28,51,13,24,79,35,67,0xf1d4bd],[30,55,15,29,70,25,74,0x3c72dd],
- [35,58,15,25,70,24,81,0xcccac1],[33,58,16,29,72,22,77,0xf76a20],
- [30,55,14,27,76,27,72,0x5597ac],[32,52,15,27,74,28,72,0xba49c7],
- [32,58,15,24,73,21,81,0x789ddd],[34,56,17,29,73,25,79,0xe7c944],
- [34,55,14,28,76,24,80,0x8e958c],[39,60,13,44,67,25,75,0xf3c645],
- [35,56,16,33,68,26,74,0xf2ae87],[32,53,17,30,56,27,71,0xc8b9a5],
- [31,53,17,28,71,22,78,0xacc5cf],[32,55,16,29,74,20,80,0xffdc43],
- [31,57,19,44,73,31,76,0x298cae],[29,55,16,30,73,25,76,0xae58b7],
- [31,57,16,30,71,21,77,0xc3d2dc],[32,56,18,23,75,27,73,0xfad265],
- [30,56,19,40,74,22,79,0xd94832],[37,56,17,38,77,32,71,0xdd8b73],
- [38,53,17,24,76,29,70,0x339b92],[35,56,15,29,76,17,80,0x7ad3c7]
+// Pectoral fins: reach in percent of the picture, half-angle of the fan, colour.
+// Their roots and the outline of the body are in bodies.js.
+const fans=[
+ [16,39,0xf16b22],[15,27,0x254cc0],[15,26,0xffdf44],[14,32,0xdeb469],
+ [17,30,0x3262ae],[14,29,0xffde64],[16,28,0xfcb347],[14,26,0xeee3af],
+ [16,29,0xff9563],[17,27,0x79c7bd],[13,24,0xf1d4bd],[15,29,0x3c72dd],
+ [15,25,0xcccac1],[16,29,0xf76a20],[14,27,0x5597ac],[15,27,0xba49c7],
+ [15,24,0x789ddd],[17,29,0xe7c944],[14,28,0x8e958c],[13,44,0xf3c645],
+ [16,33,0xf2ae87],[17,30,0xc8b9a5],[17,28,0xacc5cf],[16,29,0xffdc43],
+ [19,44,0x298cae],[16,30,0xae58b7],[16,30,0xc3d2dc],[18,23,0xfad265],
+ [19,40,0xd94832],[17,38,0xdd8b73],[17,24,0x339b92],[15,29,0x7ad3c7]
 ]
-function finMap(id,u,v){
- const [ax,, , ,joint,top,bottom]=anatomy[id]
- const tail=joint*.01
- const smooth=T.MathUtils.smoothstep
- const caudal=smooth(u,tail-.038,tail+.055)
- const taper=smooth(u,.47,tail)
- const nose=smooth(u,ax*.01-.105,ax*.01+.015)
- const back=top*.01+(.425-top*.01)*taper
- const belly=bottom*.01+(.576-bottom*.01)*taper
- const dorsal=smooth(back-v,-.044,.065)*nose*(1-caudal)
- const ventral=smooth(v-belly,-.044,.065)*nose*(1-caudal)
- return [dorsal,ventral,caudal]
-}// Position along a trailing filament or streamer, 0 at its root and 1 at the tip.
+// Fin weights at a point: how far beyond the traced back, belly or tail root.
+function finMap(id,u,v,[back,belly]){
+ const {tail}=bodies[id],smooth=T.MathUtils.smoothstep
+ const caudal=smooth(u,tail*.01-.008,tail*.01+.09)
+ return [smooth(back-v,0,.1)*(1-caudal),smooth(v-belly,0,.1)*(1-caudal),caudal]
+}
+// Position along a trailing filament or streamer, 0 at its root and 1 at the tip.
 const streamers={7:[.46,.98,0,.34],12:[.66,1,0,.32],8:[.76,1,0,1],10:[.2,.6,0,.3],21:[.7,1,0,1]}
 function filament(id,u,v){
  const s=streamers[id];if(!s)return 0
@@ -71,6 +58,17 @@ function specimen(img,extra,id){
  for(let i=0;i<w;i++){visit(i);visit(i+w*(h-1))}
  for(let i=0;i<h;i++){visit(i*w);visit(i*w+w-1)}
  while(queue.length){let k=queue.pop();visit(k+1);visit(k-1);visit(k+w);visit(k-w)}
+ // Scraps of the neighbouring pictures: small islands cut by the frame.
+ const seen=new Uint8Array(w*h)
+ for(let k=0;k<w*h;k++){
+ if(seen[k]||!d[4*k+3])continue
+ const part=[k];let cut=false;seen[k]=1
+ for(let i=0;i<part.length;i++){
+ const c=part[i],x=c%w;if(c<w*2||c>=w*(h-2))cut=true
+ for(const n of [x?c-1:-1,x<w-1?c+1:-1,c-w,c+w])if(n>=0&&n<w*h&&!seen[n]&&d[4*n+3]){seen[n]=1;part.push(n)}
+ }
+ if(cut&&part.length<w*h*.02)for(const c of part)d[4*c+3]=0
+ }
  for(let j=0;j<h;j++){let a=-1;for(let i=0;i<w;i++){let k=4*(j*w+i)+3;if(d[k]){if(a>=0&&(i-a<17))for(let q=a+1;q<i;q++)d[4*(j*w+q)+3]=255;a=i}}}
  for(let i=0;i<w;i++){let a=-1;for(let j=0;j<h;j++){let k=4*(j*w+i)+3;if(d[k]){if(a>=0&&(j-a<22||id===0||id===1))for(let q=a+1;q<j;q++)d[4*(q*w+i)+3]=255;a=j}}}
  ctx.putImageData(pixels,0,0)
@@ -87,13 +85,36 @@ function specimen(img,extra,id){
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0;for(let i=-R;i<=R;i++)s+=soft[y*w+Math.min(w-1,Math.max(0,x+i))];pass[y*w+x]=s/(2*R+1)}
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0;for(let i=-R;i<=R;i++)s+=pass[Math.min(h-1,Math.max(0,y+i))*w+x];soft[y*w+x]=s/(2*R+1)}
  }
+ // Back and belly in each column. Where the trace runs along the outline, as on
+ // the head, the outline itself is used, so no thin flange is left around it.
+ const frame=v=>id>=24?(v*(h-4)+2)/h:v,shape=bodies[id],tops=[],ends=[]
+ for(let x=0;x<w;x++){let a=-1,b=-1;for(let y=0;y<h;y++)if(d[4*(y*w+x)+3]){if(a<0)a=y;b=y}tops.push(a<0?-1:a/h);ends.push(b<0?-1:(b+1)/h)}
+ const spans=[]
+ for(let x=0;x<=w;x++){
+ const u=x/w*100,k=Math.min(w-1,x),smooth=T.MathUtils.smoothstep
+ let a=frame(lineAt(shape.back,u)*.01),b=frame(lineAt(shape.belly,u)*.01)
+ if(tops[k]>=0&&u<shape.tail){const p=a-tops[k],q=ends[k]-b;a-=p*(1-smooth(p,.022,.05));b+=q*(1-smooth(q,.022,.05))}
+ spans.push([a,b])
+ }
+ for(let n=0;n<2;n++){const c=spans.map(v=>[...v]);for(let x=2;x<w-1;x++)for(const m of [0,1])spans[x][m]=(c[x-2][m]+c[x-1][m]+c[x][m]+c[x+1][m]+c[x+2][m])/5}
+ const span=u=>{const x=Math.min(w-.001,Math.max(0,u*w)),i=x|0,f=x-i,a=spans[i],b=spans[i+1];return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]}
+ let deep=0;for(const p of spans.slice(shape.back[0]/100*w|0,shape.tail/100*w|0))deep=Math.max(deep,p[1]-p[0])
+ const widest=deep*h/w*shape.width*.5,lips=shape.back[0]*.01,root=shape.tail*.01,box=id===19
+ // Half the thickness of the flesh. Fish are widest just behind the gills and
+ // taper to a thin tail root; a section is a pointed oval, fuller below.
+ function flesh(u,v,[back,belly]){
+ const half=(belly-back)/2;if(half<=0||v<=back||v>=belly)return 0
+ const t=(u-lips)/(root-lips),k=.34
+ const along=t<k?Math.pow(Math.max(0,Math.sin(Math.max(0,t)/k*Math.PI/2)),.62):box?1-.86*T.MathUtils.smoothstep(t,.62,1):.14+.86*Math.pow(Math.cos(Math.min(1,(t-k)/(1-k))*Math.PI/2),.8)
+ const s=(v-back)/half-1,wide=Math.min(widest*along,half*h/w*.92)
+ return wide*Math.pow(1-Math.pow(Math.abs(s),box?4:2),s<0&&!box?.62:.5)*(1-T.MathUtils.smoothstep(u,root,root+.03))
+ }
  function build(nx){
  const pos=[],uvs=[],idx=[],weights=[],geo=new T.BufferGeometry()
  const ny=Math.ceil(nx*h/w),stride=nx+1,grid=[],rim=new Map()
- const thickness=[19,18].includes(id)?.146:[10,14,15].includes(id)?.071:.093
  function vertex(u,v,z){
  const i=pos.length/3
- pos.push(u-.5,(.5-v)*h/w,z);uvs.push(u,1-v);const f=finMap(id,u,v);weights.push(...f,filament(id,u,v))
+ pos.push(u-.5,(.5-v)*h/w,z);uvs.push(u,1-v);const f=finMap(id,u,v,span(u));weights.push(...f,filament(id,u,v))
  return i
  }
  function margin(u,v){
@@ -105,12 +126,7 @@ function specimen(img,extra,id){
  const u=i/nx,v=j/ny,m=i&&j&&i<nx&&j<ny?margin(u,v):0
  const node={u,v,id:grid.length,inside:m>0}
  if(m){
- const length=(u-.405)/.39
- const width=thickness*Math.sqrt(Math.max(0,1-length*length))
- const vertical=Math.max(0,1-((v-.5)/.405)**2)
- const [upper,lower,tail]=finMap(id,u,v)
- const flesh=(1-tail)*(1-Math.max(upper,lower))
- const z=.00042+flesh*flesh*(.0012+width*Math.sqrt(vertical)*Math.sqrt(1-Math.exp(-m/24)))
+ const z=.0006+flesh(u,v,span(u))
  node.left=vertex(u,v,-z);node.right=vertex(u,v,z)
  }
  grid.push(node)
@@ -185,13 +201,9 @@ function specimen(img,extra,id){
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const a=4*((h-1-y)*w+x),k=y*w+x;flipped[a]=d[k*4];flipped[a+1]=d[k*4+1];flipped[a+2]=d[k*4+2];flipped[a+3]=soft[k]*255}
  const tex=new T.DataTexture(flipped,w,h);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4
  tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter;tex.generateMipmaps=true;tex.needsUpdate=true
- const geo=build(Q.hero),mid=MID?build(56):null,lite=build(34),pos=geo.attributes.position.array
- const [sx,sy]=anatomy[id]
- let shoulder=0
- for(let i=0;i<pos.length;i+=3){
- if(Math.abs(pos[i]+.5-sx*.01)<.012&&Math.abs(pos[i+1]-(.5-sy*.01)*h/w)<.018)shoulder=Math.max(shoulder,pos[i+2])
- }
- return {geo,mid,lite,thumb,tex,shoulder:shoulder-.003,ratio:h/w}
+ const geo=build(Q.hero),mid=MID?build(56):null,lite=build(34)
+ const [ax,ay]=shape.arm.map(v=>v*.01)
+ return {geo,mid,lite,thumb,tex,shoulder:flesh(ax,frame(ay),span(ax))-.002,arm:[ax,frame(ay)],ratio:h/w}
 }// Landmarks in each fish's 250 x 125 reference frame. Eye centre/radius,
 // tip of the mouth, corner offset and rear edge of the operculum.
 const landmarks=[
@@ -289,7 +301,7 @@ function trunk(u,mode,lobe=float(0),links=6){
  return {x,y:arch.mul(k).mul(k),z,slope}
 }
 function bodyMaterial(model,id){
- const mode={gait:uniform(new T.Vector4(...(gaits[id]||gaits.default))),soft:uniform(new T.Vector2(...(softness[id]||softness.default))),joint:uniform(anatomy[id][4]*.01)}
+ const mode={gait:uniform(new T.Vector4(...(gaits[id]||gaits.default))),soft:uniform(new T.Vector2(...(softness[id]||softness.default))),joint:uniform(bodies[id].tail*.01)}
  const w=attribute('weightsFin','vec4'),upper=w.x,lower=w.y,tail=w.z,trail=w.w,p=positionGeometry,u=uv().x,v=uv().y
  const iPos=at('iPos'),q=at('iQuat'),lag=at('iFin'),g=at('iGait'),b=at('iBody'),misc=at('iMisc'),beat=g.x,stroke=g.y,turn=g.w,open=b.w
  const body=trunk(u,mode,abs(v.sub(.5))),pelvic=lower.mul(u.smoothstep(.39,.53).oneMinus()),anal=lower.sub(pelvic),median=upper.add(anal)
@@ -324,7 +336,7 @@ function bodyMaterial(model,id){
  const orange=mix(vec3(.27,.034,.003),vec3(.84,.105,.002),v.smoothstep(.21,.61)).mul(sin(u.mul(97).add(v.mul(28))).mul(.025).add(1))
  col=mix(col,mix(orange,band,line.smoothstep(-.01,-.004)),patch)
  }
- const sun=vec3(...sunDir.toArray()),view=cameraPosition.sub(positionWorld).normalize(),film=upper.max(lower).max(tail)
+ const sun=vec3(...sunDir.toArray()),view=cameraPosition.sub(positionWorld).normalize(),film=upper.max(lower).max(tail).smoothstep(.015,.2)
  const facing=n.dot(view),flesh=film.oneMinus()
  // Atlas colours are studio-lit; mute them slightly before relighting.
  const grey=col.dot(vec3(.3,.55,.15));col=mix(vec3(grey),col,.86).mul(misc.y)
@@ -349,7 +361,7 @@ function bodyMaterial(model,id){
  return {m,position,mode}
 }
 function finGeometry(model,id,radial,rays){
- const [x,y,len,arc]=anatomy[id],root=x*.01,level=y*.01,geo=new T.BufferGeometry(),positions=[],params=[],indices=[]
+ const [len,arc]=fans[id],[root,level]=model.arm,geo=new T.BufferGeometry(),positions=[],params=[],indices=[]
  // Both membranes are open, double-sided sheets with a narrow vertical hinge.
  for(const side of [-1,1]){
  const base=positions.length/3
@@ -364,7 +376,7 @@ function finGeometry(model,id,radial,rays){
  return geo
 }
 function finMaterial(model,id,mode){
- const [x,y,,,,,,tone]=anatomy[id],root=uniform(x*.01),pivot=uniform((.5-y*.01)*model.ratio),p=positionGeometry
+ const [,,tone]=fans[id],[ax,ay]=model.arm,root=uniform(ax),pivot=uniform((.5-ay)*model.ratio),p=positionGeometry
  const m=new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide})
  const fan=attribute('fan','vec3'),ray=fan.x,r=fan.y,side=fan.z
  const iPos=at('iPos'),q=at('iQuat'),lag=at('iFin'),g=at('iGait'),b=at('iBody'),stroke=g.y,effort=g.z,turn=g.w

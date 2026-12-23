@@ -2,8 +2,9 @@
 // Every vertex carries its own swing: direction and reach (axis), the matching
 // pull toward its root so that limbs keep their length, and timing (wave).
 import * as T from 'three/webgpu'
-import {positionWorld,positionGeometry,normalGeometry,cameraPosition,attribute,vec2,vec3,float,sin,mix,abs,pow,uniform,varying} from 'three/tsl'
+import {positionWorld,positionGeometry,normalGeometry,cameraPosition,attribute,vec2,vec3,float,sin,mix,abs,pow,uniform,varying,texture} from 'three/tsl'
 import {Q} from './quality.js'
+import {turtle} from './turtle.js'
 import {clock,noise,submerge,sunlight,shadowScene,shadowMaterial,sunDir} from './water.js'
 const V=T.Vector3,TAU=Math.PI*2,{sin:S,cos:C,sqrt,abs:A,max,min,exp,PI}=Math
 const rgb=h=>{const c=new T.Color(h);return [c.r,c.g,c.b]}
@@ -18,8 +19,8 @@ const swing=(root,axis,gain,{speed=1,gait=0,lag=0,phase=0,power=1.5}={})=>(p,u)=
  return {axis:axis.map(v=>v*k),pull:l.map(v=>v/d*k*k/(2*d)),wave:[phase-u*lag,speed,gait]}
 }
 class Shape{
- constructor(){this.pos=[];this.tint=[];this.axis=[];this.pull=[];this.wave=[];this.idx=[]}
- vertex(p,color,move=REST){this.pos.push(...p);this.tint.push(...color);this.axis.push(...move.axis);this.pull.push(...(move.pull||[0,0,0]));this.wave.push(...move.wave);return this.pos.length/3-1}
+ constructor(){this.pos=[];this.tint=[];this.axis=[];this.pull=[];this.wave=[];this.idx=[];this.skin=[];this.fine=fine;this.swing=swing}
+ vertex(p,color,move=REST){this.pos.push(...p);this.tint.push(...color);this.axis.push(...move.axis);this.pull.push(...(move.pull||[0,0,0]));this.wave.push(...move.wave);this.skin.push(...(color.uv||[-1,-1]));return this.pos.length/3-1}
  grid(nu,nv,at,wrapV=false){
  const b=this.pos.length/3,w=wrapV?nv:nv+1
  for(let i=0;i<=nu;i++)for(let j=0;j<w;j++)this.vertex(...at(i/nu,j/nv))
@@ -50,6 +51,7 @@ class Shape{
  build(){
  const g=new T.BufferGeometry()
  for(const [k,v] of [['position',this.pos],['tint',this.tint],['axis',this.axis],['pull',this.pull],['wave',this.wave]])g.setAttribute(k,new T.Float32BufferAttribute(v,3))
+ if(this.map)g.setAttribute('skin',new T.Float32BufferAttribute(this.skin,2))
  g.setIndex(this.idx);g.computeVertexNormals();g.computeBoundingBox()
  return g
  }
@@ -227,23 +229,6 @@ function jelly(s){
  s.grid(12,3,(u,v)=>{const r=.05+u*.12,y=.1-u*.5;return [[C(a+.785)*r+S(u*17+v)*.02+(v-.5)*.09*S(a),y,S(a+.785)*r+C(u*15)*.02-(v-.5)*.09*C(a)],blend(milk,pink,.25),{axis:[.09*u*u,0,.09*u*u],wave:[-u*3+i,.8,0]}]})}
  const n=many(64);for(let i=0;i<n;i++){const a=i/n*TAU,L=span(.1,.24),x=C(a)*.485,z=S(a)*.485,m=pulse([x,0,z],1);s.tube([[x,-.03,z,.0032],[x*.97,-.03-L*.5,z*.97,.0024],[x*.92,-.03-L,z*.92,.001]],rim,{sides:3,rings:3,move:(p,u)=>({axis:m.axis.map((v,k)=>k===1?v:v*(1-u*.4)),wave:[-.9-u*1.3,0,1]})})}
 }
-function turtle(s){
- const olive=rgb(0x5c5a2e),amber=rgb(0xb98a3e),seam=rgb(0x2a2614),cream=rgb(0xe9dcb0),skin=rgb(0x3e4030)
- // Scutes: the nearest of these centres owns a point; borders are the seams.
- const plates=[];for(let i=0;i<5;i++)plates.push([-.26+i*.135,0]);for(let i=0;i<4;i++)both(k=>plates.push([-.2+i*.14,k*.17]));for(let i=0;i<22;i++){const a=i/22*TAU;plates.push([C(a)*.43,S(a)*.335])}
- s.blob([.02,.02,0],[.42,.125,.325],(d,p)=>{
- if(d[1]<-.12)return blend(cream,amber,.15+.15*S(p[0]*30))
- const q=plates.map(([x,z])=>Math.hypot(p[0]-.02-x,p[2]-z)).sort((a,b)=>a-b),e=q[1]-q[0],ray=A(S(Math.atan2(p[2]*7,p[0]*7)*9+q[0]*60))
- return e<.014?seam:blend(olive,amber,.25+.5*ray*min(1,q[0]*12))
- },{rows:44,cols:56,warp:d=>(d[1]<0?.8:1)*(1-.1*max(0,d[0])*A(d[2]))})
- const scale=(u,v,p)=>{const h=S(p[0]*78)*S(p[2]*78);return h<-.12||A(h)<.1?cream:skin}
- s.tube([[-.33,.0,0,.08],[-.43,.015,0,.066],[-.49,.025,0,.066],[-.55,.018,0,.06,.95],[-.6,.0,0,.034],[-.615,-.008,0,.01]],(u,v,p)=>C(v*TAU)<-.35?cream:scale(u,v,p),{rings:many(26),sides:many(16)})
- both(k=>{s.eye([-.545,.035,k*.047],.016)
- const root=[-.22,-.02,k*.2],flap=(p,u)=>{const m=swing(root,[.14,1,0],.95,{gait:1,power:1.12,lag:.9})(p,u);return m}
- s.tube([[-.2,-.01,k*.2,.055,.6],[-.27,-.015,k*.35,.075,.28],[-.2,-.02,k*.52,.07,.18],[-.08,-.025,k*.66,.045,.15],[.0,-.03,k*.73,.012,.15]],scale,{rings:many(26),sides:many(12),move:flap})
- s.tube([[.3,-.02,k*.15,.045,.5],[.4,-.03,k*.21,.06,.22],[.5,-.035,k*.25,.045,.16],[.55,-.035,k*.26,.01,.2]],scale,{rings:12,sides:9,move:swing([.3,-.02,k*.15],[0,1,0],.45,{gait:1,phase:1.8,power:1})})})
- s.tube([[.4,-.01,0,.03],[.49,-.02,0,.004]],skin,{sides:6,rings:3})
-}
 function crinoid(s){
  const a=rgb(0xe7b21c),b=rgb(0x1c1712),n=many(26)
  for(let i=0;i<n;i++){
@@ -279,7 +264,7 @@ const plans=[
  [s=>urchin(s,{n:many(210),length:.44,radius:.115,body:rgb(0x0d0b14),spine:rgb(spine),tip:rgb(0x3a3148),dots:rgb(0x3f7bff)}),.35,.1,[0,.35]],
  [s=>urchin(s,{n:many(330),length:.1,radius:.36,body:rgb(0x4a2a3a),spine:rgb(0xf0e6d8),tip:rgb(0xffffff),dots:rgb(0xd98a4a)}),.15,.2,[0,.5]],
  [bandedShrimp,.35,.12,[-.45,.3]],[cleanerShrimp,.35,.12,[-.45,.3]],[mantis,.5,.2,[-.5,.45]],[lobster,.35,.25,[-.5,.5]],[crab,.4,.2,[-.35,.6]],[hermit,.25,.25,[-.5,.3]],
- [clam,.2,.25,[-.5,.75]],[cucumber,.12,.35,[-.4,.5]],[nudibranch,.4,.08,[-.5,.6]],[octopus,.25,.35,[-.9,.5]],[squid,.45,.12,[-.4,.35]],[jelly,.2,0,[0,.3]],[turtle,.18,.2,[-1.0,.65]],
+ [clam,.2,.25,[-.5,.75]],[cucumber,.12,.35,[-.4,.5]],[nudibranch,.4,.08,[-.5,.6]],[octopus,.25,.35,[-.9,.5]],[squid,.45,.12,[-.4,.35]],[jelly,.2,0,[0,.3]],[s=>turtle(s,rgb),.3,.1,[-1.0,.65]],
  [crinoid,.05,.15,[0,.35]],[plume,.05,.1,[-1.57,.25]],[eel,.25,.08,[-.3,.05]]]
 const worms=[0xff5a3c,0xffc531,0x3c7dff,0xf7f3ea,0xd14bd6,0xff8a1f].map(rgb)
 // A small picture for the field guide, drawn with a painter's algorithm so that
@@ -319,7 +304,13 @@ export class Critter{
  const raw=varying(turned(q,normalGeometry)).normalize(),view2=cameraPosition.sub(positionWorld).normalize(),facing=raw.dot(view2)
  const n=raw.mul(facing.sign()),sun=vec3(...sunDir.toArray()),pg=varying(positionGeometry)
  const grain=noise(vec2(pg.x.add(pg.y.mul(.6)),pg.z.add(pg.y.mul(.8))).mul(uniform(1.9))).b.sub(.5).mul(2*rough).add(1)
- const base=attribute('tint','vec3').mul(hue.xyz).mul(grain).mul(life.w)
+ // The turtle wears a painted skin; its plain parts keep their vertex colour.
+ let tint=attribute('tint','vec3')
+ if(shape.map){
+ const map=new T.DataTexture(shape.map,1024,1024);map.colorSpace=T.SRGBColorSpace;map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.anisotropy=8;map.needsUpdate=true
+ const skin=attribute('skin','vec2');tint=mix(tint,texture(map,skin).rgb,skin.x.greaterThan(0).select(float(1),float(0)))
+ }
+ const base=tint.mul(hue.xyz).mul(grain).mul(life.w)
  const lit=base.mul(sunlight(positionWorld,n,{taps:min(2,Q.taps),bias:.12})).add(vec3(.6,.86,.95).mul(pow(n.dot(view2.add(sun).normalize()).max(0),40).mul(shine)))
  // Thin tissue lets light through, most at a grazing angle.
  const edge=pow(abs(facing).oneMinus(),2)

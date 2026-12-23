@@ -52,7 +52,8 @@ function autofocus(dt){
  if(selected)goal=selected.p.distanceTo(camera.position)
  else{
  let best=.16;const v=new V()
- for(const f of ocean.fish){
+ for(const f of everyone){
+ if(f.id>31&&f.kind!=='cruise')continue
  v.copy(f.p).applyMatrix4(camera.matrixWorldInverse)
  if(v.z>-1.2||v.z<-14||f.size<.45)continue
  const off=Math.hypot(v.x,v.y)/-v.z-f.size/-v.z*.5+(f===lastFocus?-.05:0)

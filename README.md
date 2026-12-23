@@ -53,6 +53,8 @@ npm run build
 - `src/scenery.js` 写真から切り出したサンゴ礁の層、砂地、岩、海藻
 - `src/fish.js` 魚の形状と質感 / `src/swim.js` 群れと行動
 - `src/critters.js` 魚以外の生きものの形状と質感 / `src/crawl.js` その行動
+- `src/bodies.js` 魚32種の体の輪郭(ヒレの付け根の線)、体の厚み、胸びれの付け根
+- `src/turtle.js` アオウミガメの形と柄
 - `src/sound.js` BGM と水中の音(すべてその場で合成し、音声ファイルは使わない)
 - `src/*.webp` 魚と背景のテクスチャ
 

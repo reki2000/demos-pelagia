@@ -3,6 +3,8 @@ import {Q,choices,choice,tier,choose,params,governor} from './quality.js'
 import {clock,focal,FOV,NEAR,FAR,focus as lensFocus,dome,particles,waterPass,surgeAt} from './water.js'
 import {reef,sand,benthos,gardens,sandHeight,openRadius} from './scenery.js'
 import {Species,names as fishNames} from './fish.js'
+import * as gpu from './gpu.js'
+import {GPUFeatureName} from 'three/src/renderers/webgpu/utils/WebGPUConstants.js'
 import {Sound} from './sound.js'
 import {Critter} from './critters.js'
 import {Floor,FIRST,critterNames} from './crawl.js'
@@ -11,7 +13,7 @@ const names=[...fishNames,...critterNames]
 const $=s=>document.querySelector(s),canvas=$('canvas'),panel=$('aside'),focus=$('#focus'),tip=$('#tip'),msg=$('#msg')
 const paths={controls:"M12 2L15 9L22 12L15 15L12 22L9 15L2 12L9 9Z",book:'M12 6Q7 3 2 5V20Q7 18 12 21Q17 18 22 20V5Q17 3 12 6V21',play:'M8 5V19M16 5V19',resume:'M6 4L20 12L6 20Z',close:'M6 6L18 18M6 18L18 6',sound:'M11 4L5 9H2V15H5L11 20ZM16 10L21 15M21 10L16 15',quality:'M3 7H12M18 7H21M3 17H6M12 17H21M15 4V10M9 14V20',on:'M11 4L5 9H2V15H5L11 20ZM15 8Q19 12 15 16M18 5Q25 12 18 19',full:'M4 9V4H9M15 4H20V9M4 15V20H9M15 20H20V15',home:'M12 2V6M12 18V22M2 12H6M18 12H22M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12M13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12'}
 const icon=k=>'<svg viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
-for(let b of document.querySelectorAll('button[id]:not(#focus):not(#mute)')){b.innerHTML=icon(b.id)+b.innerHTML;b.setAttribute('aria-label',b.title||b.textContent)}
+for(let b of document.querySelectorAll('button[id]:not(#focus):not(#mute):not(#gpu)')){b.innerHTML=icon(b.id)+b.innerHTML;b.setAttribute('aria-label',b.title||b.textContent)}
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(FOV,1,NEAR,FAR),V=T.Vector3
 let renderer,W,H,selected=null,paused=false,t=0,drag,ocean,bottom,everyone=[],rocks=[],species=[],drawWater,moveDome
 function resize(){
@@ -120,7 +122,10 @@ for(const [key,label] of choices){
  const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',String(key===choice));if(key==='auto')b.title='端末に合わせて調整';b.onclick=()=>choose(key);$('#tiers').append(b)
 }
 $('#now').textContent=choice==='auto'?'自動（現在: '+choices.find(c=>c[0]===tier)[1]+'）':''
-$('#quality').onclick=()=>{const q=$('#levels');q.hidden=!q.hidden;pad.hidden=$('#mixer').hidden=true;$('#sound').setAttribute('aria-expanded','false');controls.setAttribute('aria-expanded','false');$('#quality').setAttribute('aria-expanded',String(!q.hidden))}
+// One small panel at a time.
+const drawers={controls:'#pad',quality:'#levels',sound:'#mixer',gpu:'#gpus'}
+function toggle(id){for(const k in drawers){const e=$(drawers[k]);e.hidden=k!==id||!e.hidden;$('#'+k).setAttribute('aria-expanded',String(!e.hidden))}return !$(drawers[id]).hidden}
+$('#quality').onclick=()=>toggle('quality')
 $('#play').onclick=()=>{paused=!paused;if(audio)applySound();let b=$('#play');b.innerHTML=icon(paused?'resume':'play');b.title=paused?'再生':'一時停止';b.setAttribute('aria-label',b.title)}
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()
 // Sound starts from a click or key, as browsers require. The choice is kept.
@@ -142,10 +147,7 @@ function applySound(){
 }
 function keepSound(){applySound();try{localStorage.setItem('pelagia-sound',JSON.stringify(mix))}catch{}}
 $('#sound').onclick=()=>{
- const m=$('#mixer');m.hidden=!m.hidden;$('#pad').hidden=$('#levels').hidden=true
- for(const k of ['controls','quality'])$('#'+k).setAttribute('aria-expanded','false')
- $('#sound').setAttribute('aria-expanded',String(!m.hidden))
- if(!m.hidden&&!mix.on){mix.on=true;keepSound()}
+ if(toggle('sound')&&!mix.on){mix.on=true;keepSound()}
 }
 $('#mute').onclick=()=>{mix.on=!mix.on;keepSound()}
 for(const k of ['music','water']){const e=$('#vol-'+k);e.value=mix[k]*100;e.oninput=()=>{mix[k]=e.value/100;mix.on=true;keepSound()}}
@@ -223,7 +225,7 @@ for(const [label,index] of [['イソギンチャク',0],['海藻の茂み',1]]){
  $('#sites').append(b)
 }
 const pad=$('#pad'),controls=$('#controls')
-controls.onclick=()=>{$('#levels').hidden=$('#mixer').hidden=true;$('#sound').setAttribute('aria-expanded','false');$('#quality').setAttribute('aria-expanded','false');pad.hidden=!pad.hidden;controls.setAttribute('aria-expanded',String(!pad.hidden))}
+controls.onclick=()=>toggle('controls')
 for(let b of pad.querySelectorAll('button')){
  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);held.set(e.pointerId,b.dataset.key)}
  b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>held.delete(e.pointerId)
@@ -265,10 +267,30 @@ function fallback(mode){
  const url=new URL(location.href);url.searchParams.delete('buffer');url.searchParams.delete('gl');url.searchParams.set(mode,'')
  location.replace(url)
 }
+const features=Object.values(GPUFeatureName)
+// The label at the bottom right, and the list behind it.
+function showHardware(about){
+ const b=$('#gpu');b.textContent=about.api+' · '+about.name;b.hidden=false
+ b.onclick=async()=>{
+ if(!toggle('gpu'))return
+ const box=$('#adapters');box.textContent='調べています…'
+ const list=await gpu.choices(about);box.textContent=''
+ for(const o of list){
+ const e=document.createElement('button'),api=document.createElement('small');api.textContent=o.api;e.append(api,o.name+(o.note?'（'+o.note+'）':''));e.setAttribute('aria-pressed',String(o.current))
+ e.onclick=()=>o.current?toggle('gpu'):gpu.choose(o.wish);box.append(e)
+ }
+ const chips=list.filter(o=>o.api==='WebGPU'&&!/CPU/.test(o.name)).length
+ $('#gpunote').textContent=chips>1?'選ぶと再読み込みします。':/Windows/.test(navigator.userAgent)&&/Chrome/.test(navigator.userAgent)
+ ?'別の GPU があっても、Windows 版 Chrome は1つしか見せません。変えるには Windows の「設定 → ディスプレイ → グラフィック」か chrome://flags/#force-high-performance-gpu を使います。'
+ :'ブラウザが見せている GPU だけを表示しています。選ぶと再読み込みします。'
+ }
+}
 async function start(){
  const [atlas,extra,body,cuts]=await Promise.all(['IMGf','IMGe','IMGb','IMGc'].map(async src=>{let i=new Image();i.src=src;await i.decode();return i}))
- const indirect=params.has('buffer');renderer=new T.WebGPURenderer({canvas:indirect?document.createElement('canvas'):canvas,antialias:false,forceWebGL:params.has('gl')})
+ const indirect=params.has('buffer'),wish=gpu.saved.get(),got=params.has('gl')||wish==='webgl'&&!indirect?null:await gpu.open(wish,features)
+ renderer=new T.WebGPURenderer({canvas:indirect?document.createElement('canvas'):canvas,antialias:false,forceWebGL:!got,device:got?.device})
  await renderer.init();renderer.onDeviceLost=info=>{console.warn(info);if(renderer.backend.isWebGPUBackend)fallback(indirect?"gl":"buffer")};console.log(renderer.backend.constructor.name,renderer.backend.isWebGPUBackend)
+ showHardware(renderer.backend.isWebGPUBackend?got.about:gpu.describeWebGL(renderer.backend.gl))
  resize();window.onresize=resize
  moveDome=dome(scene);const bommies=reef(scene,body,cuts);rocks=[...gardens,...bommies]
  sand(scene,rocks);const ground=benthos(scene,bommies);particles(scene)
@@ -305,4 +327,7 @@ async function start(){
  requestAnimationFrame(frame)
  }else{render(0);msg.hidden=true;renderer.setAnimationLoop(render)}
 }
-start().catch(e=>{console.error(e.stack);msg.textContent='描画を開始できません。ブラウザのハードウェア アクセラレーションをご確認ください。'})
+start().catch(e=>{console.error(e.stack)
+ // A chosen adapter that cannot draw must not lock the visitor out.
+ if(gpu.saved.get()&&!params.has('gl')){gpu.choose(null);return}
+ msg.textContent='描画を開始できません。ブラウザのハードウェア アクセラレーションをご確認ください。'})
